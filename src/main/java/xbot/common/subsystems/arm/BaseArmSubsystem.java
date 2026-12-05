@@ -22,11 +22,17 @@ public abstract class BaseArmSubsystem extends BaseSetpointSubsystem<Angle, Doub
 
     }
 
-    public abstract Angle getTargetValue();
+    public Angle getTargetValue() {
+        return null;
+    }
 
-    public abstract boolean hasAbsoluteEncoder();
+    public boolean hasAbsoluteEncoder() {
+        return isCalibrated;
+    }
 
-    public abstract void setTargetValue(Angle desiredAngle);
+    public void setTargetValue(Angle desiredAngle) {
+
+    }
 
     public abstract void setPower(Double power);
 
@@ -34,22 +40,10 @@ public abstract class BaseArmSubsystem extends BaseSetpointSubsystem<Angle, Doub
 
     protected abstract boolean areTwoTargetsEquivalent(Angle target1, Angle target2);
 
-    @Override
     public void periodic() {
         super.periodic();
     }
 
     public abstract Angle getCurrentValue();
 
-    public Command getHasAbsoluteEncoder() {
-        return Commands.runOnce(() -> {
-            hasAbsoluteEncoder = hasAbsoluteEncoder();
-        });
-    }
-
-    public Command getCalibrateCommand() {
-        return Commands.runOnce(() -> {
-            isCalibrated = isCalibrated();
-        });
-    }
 }
