@@ -60,12 +60,14 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
     private final List<Pose3d> robotPosesAccepted = new LinkedList<>();
     private final List<Pose3d> robotPosesRejected = new LinkedList<>();
     private final List<VisionPoseObservation> poseObservations = new LinkedList<>();
-    private final List<String> rejectionReasons = new LinkedList<>();
+    private final List<PoseRejection> poseRejections = new LinkedList<>();
 
     // Rejection reasons for pose observations
     enum RejectionReason {
-        NO_TAGS, Z_ERROR, OUT_OF_BOUNDS
+        Z_ERROR, OUT_OF_BOUNDS
     }
+
+    record PoseRejection(String camera, RejectionReason reason) {}
 
     public AprilTagVisionCameraHelper(String prefix, TunableFactory tunableFactory, AprilTagVisionIO io, Fields fieldLayout, DataFrameRegistry registry,
             boolean useForPoseEstimates) {
@@ -129,8 +131,8 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         return poseObservations;
     }
 
-    public List<String> getRejectionReasons() {
-        return rejectionReasons;
+    public List<PoseRejection> getPoseRejections() {
+        return poseRejections;
     }
 
     public boolean getUseForPoseEstimates() {
@@ -145,7 +147,7 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         this.robotPosesAccepted.clear();
         this.robotPosesRejected.clear();
         this.poseObservations.clear();
-        this.rejectionReasons.clear();
+        this.poseRejections.clear();
 
         // Add the tag poses
         for (int tagId : inputs.tagIds) {
@@ -161,11 +163,11 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
             // Check whether to reject pose
             Optional<RejectionReason> rejectionReason = getRejectionReason(observation);
             boolean rejectPose = rejectionReason.isPresent();
-            this.rejectionReasons.add(rejectionReason.map(Enum::name).orElse("ACCEPTED"));
             // Add pose to log
             robotPoses.add(observation.pose());
             if (rejectPose) {
                 robotPosesRejected.add(observation.pose());
+                poseRejections.add(new PoseRejection(logPath, rejectionReason.get()));
             } else {
                 robotPosesAccepted.add(observation.pose());
             }
@@ -187,9 +189,6 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
     }
 
     private Optional<RejectionReason> getRejectionReason(PoseObservation observation) {
-        if (observation.tagCount() == 0) {
-            return Optional.of(RejectionReason.NO_TAGS);
-        }
         if (Math.abs(observation.pose().getZ()) > maxZError.get()) {
             return Optional.of(RejectionReason.Z_ERROR);
         }
