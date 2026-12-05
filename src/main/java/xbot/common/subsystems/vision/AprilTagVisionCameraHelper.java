@@ -67,7 +67,8 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         Z_ERROR, OUT_OF_BOUNDS
     }
 
-    record PoseRejection(String camera, RejectionReason reason) {}
+    record PoseRejection(String camera, RejectionReason reason) {
+    }
 
     public AprilTagVisionCameraHelper(String prefix, TunableFactory tunableFactory, AprilTagVisionIO io, Fields fieldLayout, DataFrameRegistry registry,
             boolean useForPoseEstimates) {
