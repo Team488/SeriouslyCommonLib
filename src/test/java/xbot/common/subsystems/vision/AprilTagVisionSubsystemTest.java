@@ -80,17 +80,12 @@ public class AprilTagVisionSubsystemTest extends BaseCommonLibTest {
         return subsystem.cameraHelpers[0].getPoseRejections().stream().map(PoseRejection::reason).toList();
     }
 
-    private void enableOutOfBoundsRejection() {
-        this.getInjectorComponent().getAprilTagVisionSubsystem().cameraHelpers[0].rejectOutOfBoundsObservations.set(true);
-    }
-
     static Stream<Arguments> acceptedWithDefaultSettingsCases() {
         return Stream.of(Arguments.of("single tag on field", observation(3, 3, 0, 0.1, 1, 2.0)),
                 Arguments.of("multi tag on field", observation(3, 3, 0, 0.1, 2, 4.5)), Arguments.of("raised by bump", observation(3, 3, 0.3, 0.1, 2, 2.0)),
                 Arguments.of("exactly at max z", observation(3, 3, 0.75, 0.1, 2, 2.0)), Arguments.of("exactly at min z", observation(3, 3, -0.75, 0.1, 2, 2.0)),
                 Arguments.of("high ambiguity is not rejected", observation(3, 3, 0, 0.9, 1, 2.0)),
-                Arguments.of("far tag is not rejected", observation(3, 3, 0, 0.1, 1, 8.0)),
-                Arguments.of("off field is accepted when bounds check is off", observation(-1.0, 3, 0, 0.1, 2, 2.0)));
+                Arguments.of("far tag is not rejected", observation(3, 3, 0, 0.1, 1, 8.0)));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -121,20 +116,17 @@ public class AprilTagVisionSubsystemTest extends BaseCommonLibTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("outOfBoundsCases")
-    public void testOutOfBoundsRejectionWhenEnabled(String description, AprilTagVisionIO.PoseObservation observation) {
-        enableOutOfBoundsRejection();
+    public void testOutOfBoundsRejection(String description, AprilTagVisionIO.PoseObservation observation) {
         assertEquals(List.of(RejectionReason.OUT_OF_BOUNDS), rejectionReasonsFor(observation));
     }
 
     @Test
-    public void testInBoundsAcceptedWhenBoundsCheckEnabled() {
-        enableOutOfBoundsRejection();
+    public void testInBoundsAccepted() {
         assertEquals(List.of(), rejectionReasonsFor(observation(3, 3, 0, 0.1, 2, 2.0), observation(0.01, 0.01, 0, 0.1, 2, 2.0)));
     }
 
     @Test
     public void testOnlyFirstFailingRuleIsReported() {
-        enableOutOfBoundsRejection();
         var aboveFieldAndOutOfBounds = observation(-1.0, 3, 1.5, 0.1, 2, 2.0);
 
         assertEquals(List.of(RejectionReason.Z_ERROR), rejectionReasonsFor(aboveFieldAndOutOfBounds));
@@ -151,7 +143,6 @@ public class AprilTagVisionSubsystemTest extends BaseCommonLibTest {
 
     @Test
     public void testOnlyAcceptedObservationsAreUsed() {
-        enableOutOfBoundsRejection();
         var subsystem = this.getInjectorComponent().getAprilTagVisionSubsystem();
         var accepted = observation(3, 3, 0, 0.1, 2, 2.0);
 

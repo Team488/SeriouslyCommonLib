@@ -39,7 +39,6 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
     private final TunableDouble maxSingleTagDistance;
     private final TunableDouble maxMultiTagDistance;
     private final TunableDouble minTagDistance;
-    final TunableBoolean rejectOutOfBoundsObservations;
 
     // Standard deviation baselines, for 1 meter distance and 1 tag
     // (Adjusted automatically based on distance and # of tags)
@@ -92,7 +91,6 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         this.maxSingleTagDistance = tunableFactory.createDouble("MaxSingleTagDistance", 1.0);
         this.maxMultiTagDistance = tunableFactory.createDouble("MaxMultiTagDistance", 5.0);
         this.minTagDistance = tunableFactory.createDouble("MinTagDistance", 0.5);
-        this.rejectOutOfBoundsObservations = tunableFactory.createBoolean("RejectOutOfBoundsObservations", false);
     }
 
     @Override
@@ -193,7 +191,7 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         if (Math.abs(observation.pose().getZ()) > maxZError.get()) {
             return Optional.of(RejectionReason.Z_ERROR);
         }
-        if (rejectOutOfBoundsObservations.get() && isObservationOutOfBounds(observation.pose())) {
+        if (isObservationOutOfBounds(observation.pose())) {
             return Optional.of(RejectionReason.OUT_OF_BOUNDS);
         }
         return Optional.empty();
