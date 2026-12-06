@@ -6,6 +6,7 @@ plugins {
     id 'checkstyle'
     id 'jacoco'
     id 'com.diffplug.spotless' version '8.10.4'
+    id "maven-publish"
 }
 
 java {
@@ -13,27 +14,23 @@ java {
     targetCompatibility = JavaVersion.VERSION_25
 }
 
+
 // In this section you declare where to find the dependencies of your project
 repositories {
-    // Use 'mavenCentral' for resolving your dependencies.
-    // You can declare any Maven/Ivy/file repository here.
-    mavenCentral()
+    mavenLocal()
 
     maven {
-        url = 'https://pkgs.dev.azure.com/Team488/2ef6eee3-1df0-441a-9af8-5edc5c3cb203/_packaging/XBot/maven/v1'
-        name = 'XBot'
+      url "https://us-west1-maven.pkg.dev/saqib-sandbox/xbot-maven"
+      credentials {
+        username = "_json_key_base64"
+        password = "$artifactRegistryMavenSecret"
+      }
+      authentication {
+        basic(BasicAuthentication)
+      }
     }
-    
-    maven { url = "https://mvnrepository.com/artifact/com.google.dagger/dagger" }
-    maven { url = "https://mvnrepository.com/artifact/com.google.dagger/dagger-compiler" }
-
-    maven { url = "https://3015rangerrobotics.github.io/pathplannerlib/repo"}
-
-    maven { url = "https://storage.googleapis.com/grapple-frc-maven"}
 
     maven { url = uri ("../SeriouslyCommonLib/lib/")}
-
-    mavenLocal()
 }
 
 configurations {
@@ -241,6 +238,15 @@ task javadocJar(type: Jar, dependsOn: javadoc) {
 apply plugin: 'maven-publish'
 
 publishing {
+  repositories {
+    maven {
+      url "https://us-west1-maven.pkg.dev/saqib-sandbox/xbot-maven"
+      credentials {
+        username = "_json_key_base64"
+        password = "$artifactRegistryMavenSecret"
+      }
+    }
+  }
     publications { 
         myPublication(MavenPublication) { 
             groupId = 'xbot.common' 
