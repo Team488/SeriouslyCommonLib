@@ -133,15 +133,26 @@ tasks.withType(JavaCompile) {
 tasks.withType(Test) {
     testLogging.showStandardStreams = true
 
-    afterTest { desc, result ->
-        logger.quiet "Executed test ${desc.name} [${desc.className}] with result: ${result.resultType}"
-    }
+    def testLogger = logger
+    addTestListener(new TestListener() {
+        @Override
+        void beforeSuite(TestDescriptor suite) {}
 
-    afterSuite { desc, result ->
-      if (!desc.parent) { // will match the outermost suite
-        println "Results: ${result.resultType} (${result.testCount} tests, ${result.successfulTestCount} successes, ${result.failedTestCount} failures, ${result.skippedTestCount} skipped)"
-      }
-    }
+        @Override
+        void afterSuite(TestDescriptor desc, TestResult result) {
+            if (!desc.parent) { // will match the outermost suite
+                println "Results: ${result.resultType} (${result.testCount} tests, ${result.successfulTestCount} successes, ${result.failedTestCount} failures, ${result.skippedTestCount} skipped)"
+            }
+        }
+
+        @Override
+        void beforeTest(TestDescriptor desc) {}
+
+        @Override
+        void afterTest(TestDescriptor desc, TestResult result) {
+            testLogger.quiet "Executed test ${desc.name} [${desc.className}] with result: ${result.resultType}"
+        }
+    })
 }
 
 checkstyle {
@@ -232,10 +243,10 @@ apply plugin: 'maven-publish'
 publishing {
     publications { 
         myPublication(MavenPublication) { 
-            groupId 'xbot.common' 
-            artifactId 'SeriouslyCommonLib' 
+            groupId = 'xbot.common' 
+            artifactId = 'SeriouslyCommonLib' 
             // Set by .github/workflows/build.yml when releasing from main.
-            version System.getenv('PUBLISH_VERSION') ?: '1.0.0'
+            version = System.getenv('PUBLISH_VERSION') ?: '1.0.0'
 
             artifact jar
             artifact sourcesJar
