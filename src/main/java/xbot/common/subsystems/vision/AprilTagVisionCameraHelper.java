@@ -10,7 +10,6 @@ import org.littletonrobotics.junction.Logger;
 import org.wpilib.fields.Fields;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.linalg.VecBuilder;
-import org.wpilib.tunable.TunableBoolean;
 import org.wpilib.tunable.TunableDouble;
 import org.wpilib.util.Alert;
 
@@ -34,11 +33,7 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
     private final boolean useForPoseEstimates;
 
     // Basic filtering thresholds
-    private final TunableDouble maxAmbiguity;
     private final TunableDouble maxZError;
-    private final TunableDouble maxSingleTagDistance;
-    private final TunableDouble maxMultiTagDistance;
-    private final TunableDouble minTagDistance;
 
     // Standard deviation baselines, for 1 meter distance and 1 tag
     // (Adjusted automatically based on distance and # of tags)
@@ -63,7 +58,9 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
 
     // Rejection reasons for pose observations
     enum RejectionReason {
-        Z_ERROR, OUT_OF_BOUNDS
+        Z_ERROR,
+        OUT_OF_BOUNDS,
+        ZERO_WEIGHT
     }
 
     record PoseRejection(String camera, RejectionReason reason) {
@@ -81,16 +78,12 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         this.useForPoseEstimates = useForPoseEstimates;
 
         tunableFactory.setPrefix(this.logPath);
-        this.maxAmbiguity = tunableFactory.createDouble("MaxAmbiguity", 0.3);
         this.maxZError = tunableFactory.createDouble("MaxZError", 0.75);
         this.linearStdDevBaseline = tunableFactory.createDouble("LinearStdDevBaseline", 0.02 /* meters */);
         this.angularStdDevBaseline = tunableFactory.createDouble("AngularStdDevBaseline", 0.06 /* radians */);
         this.linearStdDevMegatag2Factor = tunableFactory.createDouble("LinearStdDevMegatag2Factor", 0.5);
         this.angularStdDevMegatag2Factor = tunableFactory.createDouble("AngularStdDevMegatag2Factor", Double.POSITIVE_INFINITY);
         this.cameraStdDevFactor = tunableFactory.createDouble("CameraStdDevFactor", 1.0);
-        this.maxSingleTagDistance = tunableFactory.createDouble("MaxSingleTagDistance", 1.0);
-        this.maxMultiTagDistance = tunableFactory.createDouble("MaxMultiTagDistance", 5.0);
-        this.minTagDistance = tunableFactory.createDouble("MinTagDistance", 0.5);
     }
 
     @Override
@@ -187,12 +180,24 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
                 || pose.getY() > aprilTagFieldLayout.loadField().getFieldWidth();
     }
 
+    private static boolean hasZeroWeight(PoseObservation observation) {
+        return isInfiniteVariance(observation.stdDev0()) && isInfiniteVariance(observation.stdDev1()) && isInfiniteVariance(observation.stdDev2());
+    }
+
+    private static boolean isInfiniteVariance(double stdDev) {
+        // std dev is squared so huge values will overflow to infinity and frames will get zero weight
+        return Double.isInfinite(stdDev * stdDev);
+    }
+
     private Optional<RejectionReason> getRejectionReason(PoseObservation observation) {
         if (Math.abs(observation.pose().getZ()) > maxZError.get()) {
             return Optional.of(RejectionReason.Z_ERROR);
         }
         if (isObservationOutOfBounds(observation.pose())) {
             return Optional.of(RejectionReason.OUT_OF_BOUNDS);
+        }
+        if (hasZeroWeight(observation)) {
+            return Optional.of(RejectionReason.ZERO_WEIGHT);
         }
         return Optional.empty();
     }
