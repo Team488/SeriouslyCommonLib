@@ -13,9 +13,10 @@
 
 package xbot.common.subsystems.vision;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -210,10 +211,11 @@ public class AprilTagVisionSubsystem extends SubsystemBase {
      * @return A list of pose observations.
      */
     public List<VisionPoseObservation> getAllPoseObservations() {
-        List<VisionPoseObservation> result = new LinkedList<>();
+        List<VisionPoseObservation> result = new ArrayList<>();
         for (AprilTagVisionCameraHelper cameraHelper : this.getAllPoseCameras()) {
             result.addAll(cameraHelper.getPoseObservations());
         }
+        result.sort(Comparator.comparingDouble(VisionPoseObservation::timestampSeconds));
         return result;
     }
 
