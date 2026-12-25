@@ -77,8 +77,8 @@ public class AprilTagVisionSubsystemTest extends BaseCommonLibTest {
                 AprilTagVisionIO.PoseObservationType.PHOTONVISION);
     }
 
-    private static AprilTagVisionIO.PoseObservation stdDevObservation(double stdDev0, double stdDev1, double stdDev2) {
-        return new AprilTagVisionIO.PoseObservation(1, new Pose3d(new Translation3d(3, 3, 0), new Rotation3d()), 0.1, 1, 2.0, stdDev0, stdDev1, stdDev2,
+    private static AprilTagVisionIO.PoseObservation ambiguousObservation(double timestamp, double x, double ambiguity) {
+        return new AprilTagVisionIO.PoseObservation(timestamp, new Pose3d(new Translation3d(x, 3, 0), new Rotation3d()), ambiguity, 1, 2.0, 0.5, 0.5, 0.5,
                 AprilTagVisionIO.PoseObservationType.PHOTONVISION);
     }
 
@@ -158,21 +158,6 @@ public class AprilTagVisionSubsystemTest extends BaseCommonLibTest {
     }
 
     @Test
-    public void testZeroWeightObservationIsRejected() {
-        assertEquals(List.of(RejectionReason.ZERO_WEIGHT), rejectionReasonsFor(stdDevObservation(Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE)));
-        assertEquals(List.of(RejectionReason.ZERO_WEIGHT),
-                rejectionReasonsFor(stdDevObservation(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY)));
-        assertEquals(0, this.getInjectorComponent().getAprilTagVisionSubsystem().getAllPoseObservations().size());
-    }
-
-    @Test
-    public void testObservationWithAnyUsableAxisIsAccepted() {
-        assertEquals(List.of(), rejectionReasonsFor(stdDevObservation(1e10, 1e10, 1e10)));
-        assertEquals(List.of(), rejectionReasonsFor(stdDevObservation(0.5, 0.5, Double.MAX_VALUE)));
-        assertEquals(List.of(), rejectionReasonsFor(stdDevObservation(Double.MAX_VALUE, Double.MAX_VALUE, 1.0)));
-    }
-
-    @Test
     public void testPoseObservationsFromAllCamerasAreSortedByTimestamp() {
         var subsystem = twoCameraSubsystem();
         ((MockAprilTagVisionIO) subsystem.io[0]).poseObservations = new AprilTagVisionIO.PoseObservation[] { timedObservation(0.06, 3, 0.5),
@@ -184,6 +169,20 @@ public class AprilTagVisionSubsystemTest extends BaseCommonLibTest {
         var timestamps = subsystem.getAllPoseObservations().stream().map(VisionPoseObservation::timestampSeconds).toList();
 
         assertEquals(List.of(0.03, 0.06, 0.07, 0.08), timestamps);
+    }
+
+    @Test
+    public void testSameTimestampObservationsAreSortedByAmbiguity() {
+        var subsystem = twoCameraSubsystem();
+        ((MockAprilTagVisionIO) subsystem.io[0]).poseObservations = new AprilTagVisionIO.PoseObservation[] { ambiguousObservation(0.05, 3, 0.1),
+                ambiguousObservation(0.08, 4, 0.2) };
+        ((MockAprilTagVisionIO) subsystem.io[1]).poseObservations = new AprilTagVisionIO.PoseObservation[] { ambiguousObservation(0.05, 2, 0.25),
+                ambiguousObservation(0.03, 1, 0.05) };
+        this.getInjectorComponent().dataFrameRegistry().refreshAll();
+
+        var xs = subsystem.getAllPoseObservations().stream().map(o -> o.visionRobotPoseMeters().getX()).toList();
+
+        assertEquals(List.of(1.0, 2.0, 3.0, 4.0), xs);
     }
 
     @Test

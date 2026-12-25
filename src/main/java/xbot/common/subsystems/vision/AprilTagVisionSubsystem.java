@@ -13,7 +13,6 @@
 
 package xbot.common.subsystems.vision;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -33,12 +32,14 @@ import org.wpilib.fields.Fields;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.linalg.VecBuilder;
 import org.wpilib.system.Timer;
 
 import xbot.common.command.DataFrameRegistry;
 import xbot.common.injection.electrical_contract.CameraInfo;
 import xbot.common.injection.electrical_contract.XCameraElectricalContract;
 import xbot.common.properties.TunableFactory;
+import xbot.common.subsystems.vision.AprilTagVisionIO.PoseObservation;
 
 /**
  * Subsystem for processing AprilTag vision data. Based on the AdvantageKit sample implementation by team 6328.
@@ -211,12 +212,11 @@ public class AprilTagVisionSubsystem extends SubsystemBase {
      * @return A list of pose observations.
      */
     public List<VisionPoseObservation> getAllPoseObservations() {
-        List<VisionPoseObservation> result = new ArrayList<>();
-        for (AprilTagVisionCameraHelper cameraHelper : this.getAllPoseCameras()) {
-            result.addAll(cameraHelper.getPoseObservations());
-        }
-        result.sort(Comparator.comparingDouble(VisionPoseObservation::timestampSeconds));
-        return result;
+        return this.getAllPoseCameras().stream().flatMap(camera -> camera.getPoseObservations().stream())
+                .sorted(Comparator.comparingDouble(PoseObservation::timestamp)
+                        .thenComparing(Comparator.comparingDouble(PoseObservation::ambiguity).reversed()))
+                .map(o -> new VisionPoseObservation(o.pose().toPose2d(), o.timestamp(), VecBuilder.fill(o.stdDev0(), o.stdDev1(), o.stdDev2())))
+                .toList();
     }
 
     @Override
@@ -232,7 +232,7 @@ public class AprilTagVisionSubsystem extends SubsystemBase {
                     cameraHelper.getPoseRejections().stream().map(r -> r.reason().name()).toArray(String[]::new));
             double now = Timer.getMonotonicTimestamp();
             Logger.recordOutput(cameraHelper.getLogPath() + "/Staleness",
-                    cameraHelper.getPoseObservations().stream().map(p -> (now - p.timestampSeconds())).mapToDouble(Double::doubleValue).toArray());
+                    cameraHelper.getPoseObservations().stream().map(p -> (now - p.timestamp())).mapToDouble(Double::doubleValue).toArray());
         }
     }
 }

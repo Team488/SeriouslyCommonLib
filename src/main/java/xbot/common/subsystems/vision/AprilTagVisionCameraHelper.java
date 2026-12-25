@@ -9,7 +9,6 @@ import org.littletonrobotics.junction.Logger;
 
 import org.wpilib.fields.Fields;
 import org.wpilib.math.geometry.Pose3d;
-import org.wpilib.math.linalg.VecBuilder;
 import org.wpilib.tunable.TunableDouble;
 import org.wpilib.util.Alert;
 
@@ -53,14 +52,12 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
     private final List<Pose3d> robotPoses = new LinkedList<>();
     private final List<Pose3d> robotPosesAccepted = new LinkedList<>();
     private final List<Pose3d> robotPosesRejected = new LinkedList<>();
-    private final List<VisionPoseObservation> poseObservations = new LinkedList<>();
+    private final List<PoseObservation> poseObservations = new LinkedList<>();
     private final List<PoseRejection> poseRejections = new LinkedList<>();
 
     // Rejection reasons for pose observations
     enum RejectionReason {
-        Z_ERROR,
-        OUT_OF_BOUNDS,
-        ZERO_WEIGHT
+        Z_ERROR, OUT_OF_BOUNDS
     }
 
     record PoseRejection(String camera, RejectionReason reason) {
@@ -119,7 +116,7 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         return robotPosesRejected;
     }
 
-    public List<VisionPoseObservation> getPoseObservations() {
+    public List<PoseObservation> getPoseObservations() {
         return poseObservations;
     }
 
@@ -169,8 +166,7 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
                 continue;
             }
 
-            poseObservations.add(new VisionPoseObservation(observation.pose().toPose2d(), observation.timestamp(),
-                    VecBuilder.fill(observation.stdDev0(), observation.stdDev1(), observation.stdDev2())));
+            poseObservations.add(observation);
         }
     }
 
@@ -180,24 +176,12 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
                 || pose.getY() > aprilTagFieldLayout.loadField().getFieldWidth();
     }
 
-    private static boolean hasZeroWeight(PoseObservation observation) {
-        return isInfiniteVariance(observation.stdDev0()) && isInfiniteVariance(observation.stdDev1()) && isInfiniteVariance(observation.stdDev2());
-    }
-
-    private static boolean isInfiniteVariance(double stdDev) {
-        // std dev is squared so huge values will overflow to infinity and frames will get zero weight
-        return Double.isInfinite(stdDev * stdDev);
-    }
-
     private Optional<RejectionReason> getRejectionReason(PoseObservation observation) {
         if (Math.abs(observation.pose().getZ()) > maxZError.get()) {
             return Optional.of(RejectionReason.Z_ERROR);
         }
         if (isObservationOutOfBounds(observation.pose())) {
             return Optional.of(RejectionReason.OUT_OF_BOUNDS);
-        }
-        if (hasZeroWeight(observation)) {
-            return Optional.of(RejectionReason.ZERO_WEIGHT);
         }
         return Optional.empty();
     }
