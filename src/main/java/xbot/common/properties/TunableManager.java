@@ -2,7 +2,6 @@ package xbot.common.properties;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
@@ -42,7 +41,8 @@ public class TunableManager implements DataFrameRefreshable {
     private final boolean replay;
     private final List<ManagedTunableBinding> bindings = new ArrayList<>();
     private final Map<String, ManagedTunableBinding> bindingsByKey = new HashMap<>();
-    private final Map<String, TunableLogGroup> logGroups = new LinkedHashMap<>();
+    private final Map<String, TunableLogGroup> logGroups = new HashMap<>();
+    private final List<TunableLogGroup> orderedLogGroups = new ArrayList<>();
     private final TunableBoolean showDebugTunables;
 
     @Inject
@@ -104,10 +104,16 @@ public class TunableManager implements DataFrameRefreshable {
         }
         bindingsByKey.put(binding.key(), binding);
         bindings.add(binding);
-        logGroups.computeIfAbsent(binding.logPrefix(), ignored -> new TunableLogGroup()).members.add(binding.logInputs());
+        logGroups.computeIfAbsent(binding.logPrefix(), this::createLogGroup).members.add(binding);
         if (binding.level() == TunableLevel.Important || showDebugTunables.get()) {
             publish(binding);
         }
+    }
+
+    private TunableLogGroup createLogGroup(String prefix) {
+        TunableLogGroup group = new TunableLogGroup(prefix);
+        orderedLogGroups.add(group);
+        return group;
     }
 
     private void publish(ManagedTunableBinding binding) {
@@ -156,24 +162,45 @@ public class TunableManager implements DataFrameRefreshable {
     }
 
     void refreshDataFrame(BiConsumer<String, LoggableInputs> processInputs) {
-        logGroups.forEach(processInputs);
+        // Unwritten keys keep their last value in AdvantageKit's entry table, so only changed tunables need writing.
+        // Replay still reads every group each cycle.
+        for (int i = 0; i < orderedLogGroups.size(); i++) {
+            TunableLogGroup group = orderedLogGroups.get(i);
+            if (replay || group.hasPendingWrites()) {
+                processInputs.accept(group.prefix, group);
+            }
+        }
         applyDebugPublication();
     }
 
     private static final class TunableLogGroup implements LoggableInputs {
-        private final List<LoggableInputs> members = new ArrayList<>();
+        private final String prefix;
+        private final List<ManagedTunableBinding> members = new ArrayList<>();
+
+        private TunableLogGroup(String prefix) {
+            this.prefix = prefix;
+        }
+
+        private boolean hasPendingWrites() {
+            for (int i = 0; i < members.size(); i++) {
+                if (members.get(i).isLogPending()) {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         @Override
         public void toLog(LogTable table) {
             for (int i = 0; i < members.size(); i++) {
-                members.get(i).toLog(table);
+                members.get(i).writeLogIfPending(table);
             }
         }
 
         @Override
         public void fromLog(LogTable table) {
             for (int i = 0; i < members.size(); i++) {
-                members.get(i).fromLog(table);
+                members.get(i).logInputs().fromLog(table);
             }
         }
     }
