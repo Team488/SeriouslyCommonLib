@@ -29,11 +29,13 @@ public class XPoseEstimator<E extends Enum<E>, T> {
     private final XPoseEstimatorConfig<E, T> config;
     private final PoseEstimator<T> estimator;
     private final AKitLogger aKitLog;
+    private final String estimateLogKey;
 
     XPoseEstimator(XPoseEstimatorConfig<E, T> config, PoseEstimator<T> estimator, AKitLogger aKitLog) {
         this.config = config;
         this.estimator = estimator;
         this.aKitLog = aKitLog;
+        this.estimateLogKey = config.getId().name() + "Estimate";
     }
 
     /**
@@ -73,7 +75,7 @@ public class XPoseEstimator<E extends Enum<E>, T> {
                 RobotAssertionManager.throwException("Pose estimator " + getId().name() + " " + updater.getInputType() + " updater failed", e);
             }
         }
-        aKitLog.record(getId().name() + "Estimate", estimator.getEstimatedPosition());
+        aKitLog.record(estimateLogKey, estimator.getEstimatedPosition());
     }
 
     public Pose2d getEstimatedPose() {

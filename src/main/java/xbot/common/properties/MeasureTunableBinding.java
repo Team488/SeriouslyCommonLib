@@ -72,7 +72,7 @@ final class MeasureTunableBinding<M extends Measure<U>, U extends Unit> extends 
     }
 
     @Override
-    void refreshDataFrame() {
-        processInputs(inputs);
+    LoggableInputs logInputs() {
+        return inputs;
     }
 }

@@ -10,6 +10,7 @@ import org.littletonrobotics.junction.Logger;
 import org.wpilib.fields.Fields;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.linalg.VecBuilder;
+import org.wpilib.system.Timer;
 import org.wpilib.tunable.TunableBoolean;
 import org.wpilib.tunable.TunableDouble;
 import org.wpilib.util.Alert;
@@ -29,6 +30,12 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
     private final AprilTagVisionIO io;
     final VisionIOInputsAutoLogged inputs;
     private final String logPath;
+    private final String tagPosesKey;
+    private final String robotPosesKey;
+    private final String robotPosesAcceptedKey;
+    private final String robotPosesRejectedKey;
+    private final String poseRejectionReasonsKey;
+    private final String stalenessKey;
     private final Alert disconnectedAlert;
     private final Fields aprilTagFieldLayout;
     private final boolean useForPoseEstimates;
@@ -72,6 +79,12 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
     public AprilTagVisionCameraHelper(String prefix, TunableFactory tunableFactory, AprilTagVisionIO io, Fields fieldLayout, DataFrameRegistry registry,
             boolean useForPoseEstimates) {
         this.logPath = prefix;
+        this.tagPosesKey = prefix + "/TagPoses";
+        this.robotPosesKey = prefix + "/RobotPoses";
+        this.robotPosesAcceptedKey = prefix + "/RobotPosesAccepted";
+        this.robotPosesRejectedKey = prefix + "/RobotPosesRejected";
+        this.poseRejectionReasonsKey = prefix + "/RobotPosesRejectionReasons";
+        this.stalenessKey = prefix + "/Staleness";
         this.io = io;
         this.inputs = new VisionIOInputsAutoLogged();
         registry.register(this);
@@ -100,6 +113,16 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
 
         disconnectedAlert.set(!inputs.connected);
         calculatePoses();
+    }
+
+    void logTelemetry() {
+        Logger.recordOutput(tagPosesKey, tagPoses.toArray(new Pose3d[0]));
+        Logger.recordOutput(robotPosesKey, robotPoses.toArray(new Pose3d[0]));
+        Logger.recordOutput(robotPosesAcceptedKey, robotPosesAccepted.toArray(new Pose3d[0]));
+        Logger.recordOutput(robotPosesRejectedKey, robotPosesRejected.toArray(new Pose3d[0]));
+        Logger.recordOutput(poseRejectionReasonsKey, poseRejections.stream().map(r -> r.reason().name()).toArray(String[]::new));
+        double now = Timer.getMonotonicTimestamp();
+        Logger.recordOutput(stalenessKey, poseObservations.stream().map(p -> (now - p.timestampSeconds())).mapToDouble(Double::doubleValue).toArray());
     }
 
     public String getLogPath() {

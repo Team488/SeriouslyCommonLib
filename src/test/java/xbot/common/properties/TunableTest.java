@@ -1,8 +1,12 @@
 package xbot.common.properties;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.littletonrobotics.junction.LogTable;
 
 import org.wpilib.tunable.MockTunableBackend;
 import org.wpilib.tunable.Tunable;
@@ -17,9 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.wpilib.units.Units.Meters;
 
 public class TunableTest {
     private InMemoryTunablePersistence persistence;
+    private TunableManager manager;
     private TunableFactory tunableFactory;
     private MockTunableBackend tunableBackend;
 
@@ -29,7 +35,7 @@ public class TunableTest {
         tunableBackend = new MockTunableBackend();
         TunableRegistry.registerBackend("", tunableBackend);
         persistence = new InMemoryTunablePersistence();
-        TunableManager manager = new TunableManager(persistence, new InMemoryTunablePersistence(), false);
+        manager = new TunableManager(persistence, new InMemoryTunablePersistence(), false);
         tunableFactory = new TunableFactory(manager);
         tunableFactory.setTopLevelPrefix();
     }
@@ -100,6 +106,56 @@ public class TunableTest {
     public void duplicateKeysFailLoudly() {
         tunableFactory.createDouble("duplicate", 1.0);
         assertThrows(RuntimeException.class, () -> tunableFactory.createDouble("duplicate", 2.0));
+    }
+
+    @Test
+    public void logsOneBatchPerPrefixWithTheExistingKeys() {
+        tunableFactory.setPrefix("Drive");
+        tunableFactory.createDouble("Gain", 1.5);
+        tunableFactory.setTopLevelPrefix();
+        tunableFactory.createString("Mode", "closed-loop");
+        tunableFactory.setPrefix("Drive");
+        tunableFactory.createBoolean("Enabled", true, TunableLevel.Debug);
+        tunableFactory.createMeasure("Distance", Meters.of(2.0));
+
+        LogTable table = new LogTable(0);
+        List<String> prefixes = new ArrayList<>();
+        manager.refreshDataFrame((prefix, inputs) -> {
+            prefixes.add(prefix);
+            inputs.toLog(table.getSubtable(prefix));
+        });
+
+        assertEquals(List.of("TunableMirror/Tunables/", "TunableMirror/Drive/", "TunableMirror/"), prefixes);
+        assertEquals(1.5, table.get("TunableMirror/Drive//Gain", 0.0), 0.001);
+        assertTrue(table.get("TunableMirror/Drive//Enabled", false));
+        assertEquals(2.0, table.getMeasure("TunableMirror/Drive//Distance-in-Meters", Meters.zero()).in(Meters), 0.001);
+        assertEquals("closed-loop", table.get("TunableMirror//Mode", ""));
+    }
+
+    @Test
+    public void replaysSharedPrefixWithoutWritingPersistenceOrResettingMissingValues() {
+        TunableManager replayManager = new TunableManager(persistence, new InMemoryTunablePersistence(), true);
+        TunableFactory replayFactory = new TunableFactory(replayManager);
+        replayFactory.setPrefix("Drive");
+        var gain = replayFactory.createDouble("Gain", 1.0);
+        var enabled = replayFactory.createBoolean("Enabled", false);
+        var mode = replayFactory.createString("Mode", "default");
+
+        LogTable table = new LogTable(0);
+        table.put("TunableMirror/Drive//Mode", "manual");
+        replayManager.refreshDataFrame((prefix, inputs) -> inputs.fromLog(table.getSubtable(prefix)));
+
+        LogTable nextFrame = new LogTable(20_000);
+        nextFrame.put("TunableMirror/Drive//Gain", 2.5);
+        nextFrame.put("TunableMirror/Drive//Enabled", true);
+        replayManager.refreshDataFrame((prefix, inputs) -> inputs.fromLog(nextFrame.getSubtable(prefix)));
+
+        assertEquals(2.5, gain.get(), 0.001);
+        assertTrue(enabled.get());
+        assertEquals("manual", mode.get());
+        assertNull(persistence.getDouble("/Drive/Gain"));
+        assertNull(persistence.getBoolean("/Drive/Enabled"));
+        assertNull(persistence.getString("/Drive/Mode"));
     }
 
     @Test
