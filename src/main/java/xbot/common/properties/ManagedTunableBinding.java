@@ -1,6 +1,5 @@
 package xbot.common.properties;
 
-import org.littletonrobotics.junction.Logger;
 import org.littletonrobotics.junction.inputs.LoggableInputs;
 
 import org.wpilib.tunable.TunableBase;
@@ -30,13 +29,17 @@ abstract class ManagedTunableBinding {
         return key;
     }
 
+    final String logPrefix() {
+        return logPrefix;
+    }
+
     final TunableLevel level() {
         return level;
     }
 
     abstract TunableBase tunable();
 
-    abstract void refreshDataFrame();
+    abstract LoggableInputs logInputs();
 
     final boolean publish() {
         if (replay || published) {
@@ -51,9 +54,5 @@ abstract class ManagedTunableBinding {
             Tunables.remove(key);
             published = false;
         }
-    }
-
-    final void processInputs(LoggableInputs inputs) {
-        Logger.processInputs(logPrefix, inputs);
     }
 }

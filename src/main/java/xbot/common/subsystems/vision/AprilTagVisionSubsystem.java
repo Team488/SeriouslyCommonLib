@@ -25,14 +25,10 @@ import java.util.stream.Collectors;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
-import org.littletonrobotics.junction.Logger;
-
 import org.wpilib.command2.SubsystemBase;
 import org.wpilib.fields.Fields;
-import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform3d;
-import org.wpilib.system.Timer;
 
 import xbot.common.command.DataFrameRegistry;
 import xbot.common.injection.electrical_contract.CameraInfo;
@@ -219,18 +215,8 @@ public class AprilTagVisionSubsystem extends SubsystemBase {
 
     @Override
     public void periodic() {
-        // Loop over cameras
         for (AprilTagVisionCameraHelper cameraHelper : cameraHelpers) {
-            // Log camera data
-            Logger.recordOutput(cameraHelper.getLogPath() + "/TagPoses", cameraHelper.getTagPoses().toArray(new Pose3d[0]));
-            Logger.recordOutput(cameraHelper.getLogPath() + "/RobotPoses", cameraHelper.getRobotPoses().toArray(new Pose3d[0]));
-            Logger.recordOutput(cameraHelper.getLogPath() + "/RobotPosesAccepted", cameraHelper.getRobotPosesAccepted().toArray(new Pose3d[0]));
-            Logger.recordOutput(cameraHelper.getLogPath() + "/RobotPosesRejected", cameraHelper.getRobotPosesRejected().toArray(new Pose3d[0]));
-            Logger.recordOutput(cameraHelper.getLogPath() + "/RobotPosesRejectionReasons",
-                    cameraHelper.getPoseRejections().stream().map(r -> r.reason().name()).toArray(String[]::new));
-            double now = Timer.getMonotonicTimestamp();
-            Logger.recordOutput(cameraHelper.getLogPath() + "/Staleness",
-                    cameraHelper.getPoseObservations().stream().map(p -> (now - p.timestampSeconds())).mapToDouble(Double::doubleValue).toArray());
+            cameraHelper.logTelemetry();
         }
     }
 }
