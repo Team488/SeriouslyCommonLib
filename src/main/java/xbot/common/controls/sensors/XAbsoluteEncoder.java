@@ -16,6 +16,7 @@ public abstract class XAbsoluteEncoder implements DataFrameRefreshable {
 
     XAbsoluteEncoderInputsAutoLogged inputs;
     protected DeviceInfo info;
+    private final String akitName;
 
     public interface XAbsoluteEncoderFactory {
         XAbsoluteEncoder create(DeviceInfo deviceInfo, String owningSystemPrefix);
@@ -24,6 +25,7 @@ public abstract class XAbsoluteEncoder implements DataFrameRefreshable {
     public XAbsoluteEncoder(DeviceInfo info, DataFrameRegistry dataFrameRegistry) {
         inputs = new XAbsoluteEncoderInputsAutoLogged();
         this.info = info;
+        this.akitName = info.name() + "/AbsoluteEncoder";
         dataFrameRegistry.register(this);
     }
 
@@ -54,6 +56,6 @@ public abstract class XAbsoluteEncoder implements DataFrameRefreshable {
 
     public void refreshDataFrame() {
         updateInputs(inputs);
-        Logger.processInputs(info.name() + "/AbsoluteEncoder", inputs);
+        Logger.processInputs(akitName, inputs);
     }
 }

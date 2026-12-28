@@ -2,15 +2,19 @@ package xbot.common.properties;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
 
 import org.apache.logging.log4j.LogManager;
+import org.littletonrobotics.junction.LogTable;
 import org.littletonrobotics.junction.Logger;
+import org.littletonrobotics.junction.inputs.LoggableInputs;
 
 import org.wpilib.tunable.Tunable;
 import org.wpilib.tunable.TunableBoolean;
@@ -38,6 +42,7 @@ public class TunableManager implements DataFrameRefreshable {
     private final boolean replay;
     private final List<ManagedTunableBinding> bindings = new ArrayList<>();
     private final Map<String, ManagedTunableBinding> bindingsByKey = new HashMap<>();
+    private final Map<String, TunableLogGroup> logGroups = new LinkedHashMap<>();
     private final TunableBoolean showDebugTunables;
 
     @Inject
@@ -99,6 +104,7 @@ public class TunableManager implements DataFrameRefreshable {
         }
         bindingsByKey.put(binding.key(), binding);
         bindings.add(binding);
+        logGroups.computeIfAbsent(binding.logPrefix(), ignored -> new TunableLogGroup()).members.add(binding.logInputs());
         if (binding.level() == TunableLevel.Important || showDebugTunables.get()) {
             publish(binding);
         }
@@ -146,9 +152,29 @@ public class TunableManager implements DataFrameRefreshable {
 
     @Override
     public void refreshDataFrame() {
-        for (ManagedTunableBinding binding : bindings) {
-            binding.refreshDataFrame();
-        }
+        refreshDataFrame(Logger::processInputs);
+    }
+
+    void refreshDataFrame(BiConsumer<String, LoggableInputs> processInputs) {
+        logGroups.forEach(processInputs);
         applyDebugPublication();
+    }
+
+    private static final class TunableLogGroup implements LoggableInputs {
+        private final List<LoggableInputs> members = new ArrayList<>();
+
+        @Override
+        public void toLog(LogTable table) {
+            for (int i = 0; i < members.size(); i++) {
+                members.get(i).toLog(table);
+            }
+        }
+
+        @Override
+        public void fromLog(LogTable table) {
+            for (int i = 0; i < members.size(); i++) {
+                members.get(i).fromLog(table);
+            }
+        }
     }
 }

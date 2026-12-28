@@ -65,7 +65,7 @@ public class AprilTagVisionIOPhotonVisionSimulated extends AprilTagVisionIOPhoto
 
         this.poseSupplier = poseSupplier;
 
-        tunableFactory.setPrefix("AprilTagVisionIOPhotonVisionSimulated");
+        // Keep the per-camera prefix set by the parent constructor so each simulated camera gets its own key.
         this.enableFancySim = tunableFactory.createBoolean("EnableFancySim_RebootAfterChange", false);
 
         // Initialize vision sim

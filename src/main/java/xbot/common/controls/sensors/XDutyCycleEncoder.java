@@ -20,6 +20,7 @@ public abstract class XDutyCycleEncoder implements XBaseIO, DataFrameRefreshable
     XDutyCycleEncoderInputsAutoLogged inputs;
     DeviceInfo info;
     protected boolean inverted;
+    private final String akitName;
 
     public interface XDutyCycleEncoderFactory {
         XDutyCycleEncoder create(DeviceInfo deviceInfo);
@@ -27,6 +28,7 @@ public abstract class XDutyCycleEncoder implements XBaseIO, DataFrameRefreshable
 
     public XDutyCycleEncoder(DeviceInfo info, DevicePolice police, DataFrameRegistry dataFrameRegistry) {
         this.info = info;
+        this.akitName = info.name() + "/DutyCycleEncoder";
         this.channel = info.channel();
         police.registerDevice(this, DeviceAddress.channel(DevicePolice.DeviceType.DigitalIO, channel));
         setInverted(info.inverted());
@@ -66,7 +68,7 @@ public abstract class XDutyCycleEncoder implements XBaseIO, DataFrameRefreshable
 
     public void refreshDataFrame() {
         updateInputs(inputs);
-        Logger.processInputs(info.name() + "/DutyCycleEncoder", inputs);
+        Logger.processInputs(akitName, inputs);
     }
 
 }

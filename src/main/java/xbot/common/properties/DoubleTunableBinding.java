@@ -66,7 +66,7 @@ final class DoubleTunableBinding extends ManagedTunableBinding {
     }
 
     @Override
-    void refreshDataFrame() {
-        processInputs(inputs);
+    LoggableInputs logInputs() {
+        return inputs;
     }
 }
