@@ -54,6 +54,7 @@ final class MeasureTunableBinding<M extends Measure<U>, U extends Unit> extends 
         }
         value = newValue;
         persistence.setDouble(key(), newValue.in(displayUnit));
+        markLogPending();
         onValueChanged.run();
     }
 

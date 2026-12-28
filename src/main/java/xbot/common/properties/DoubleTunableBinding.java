@@ -38,6 +38,7 @@ final class DoubleTunableBinding extends ManagedTunableBinding {
                 value = newValue;
                 persistence.setDouble(key(), newValue);
                 markChanged();
+                markLogPending();
                 onValueChanged.run();
             }
 

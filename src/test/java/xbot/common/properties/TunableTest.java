@@ -1,7 +1,9 @@
 package xbot.common.properties;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -130,6 +132,61 @@ public class TunableTest {
         assertTrue(table.get("TunableMirror/Drive//Enabled", false));
         assertEquals(2.0, table.getMeasure("TunableMirror/Drive//Distance-in-Meters", Meters.zero()).in(Meters), 0.001);
         assertEquals("closed-loop", table.get("TunableMirror//Mode", ""));
+    }
+
+    @Test
+    public void rewritesOnlyChangedTunablesAfterTheFirstWrite() {
+        tunableFactory.setPrefix("Drive");
+        var gain = tunableFactory.createDouble("Gain", 1.5);
+        tunableFactory.createBoolean("Enabled", true);
+        var distance = tunableFactory.createMeasure("Distance", Meters.of(2.0));
+        tunableFactory.setPrefix("Arm");
+        tunableFactory.createString("Mode", "hold");
+
+        assertEquals(Set.of("TunableMirror/Tunables//ShowDebugTunables", "TunableMirror/Drive//Gain", "TunableMirror/Drive//Enabled",
+                "TunableMirror/Drive//Distance-in-Meters", "TunableMirror/Arm//Mode"), writtenKeys());
+        assertEquals(Set.of(), writtenKeys());
+
+        gain.set(1.5);
+        assertEquals(Set.of(), writtenKeys());
+
+        gain.set(2.5);
+        distance.set(Meters.of(3.0));
+        LogTable table = new LogTable(0);
+        List<String> prefixes = new ArrayList<>();
+        manager.refreshDataFrame((prefix, inputs) -> {
+            prefixes.add(prefix);
+            inputs.toLog(table.getSubtable(prefix));
+        });
+
+        assertEquals(List.of("TunableMirror/Drive/"), prefixes);
+        assertEquals(Set.of("/TunableMirror/Drive//Gain", "/TunableMirror/Drive//Distance-in-Meters"), table.getAll(false).keySet());
+        assertEquals(2.5, table.get("TunableMirror/Drive//Gain", 0.0), 0.001);
+        assertEquals(3.0, table.getMeasure("TunableMirror/Drive//Distance-in-Meters", Meters.zero()).in(Meters), 0.001);
+    }
+
+    @Test
+    public void keepsChangesPendingUntilTheLoggerWritesThem() {
+        var gain = tunableFactory.createDouble("Gain", 1.0);
+        gain.set(4.0);
+
+        // AdvantageKit skips toLog while the logger is not running.
+        manager.refreshDataFrame((prefix, inputs) -> {
+        });
+
+        LogTable table = new LogTable(0);
+        manager.refreshDataFrame((prefix, inputs) -> inputs.toLog(table.getSubtable(prefix)));
+        assertEquals(4.0, table.get("TunableMirror//Gain", 0.0), 0.001);
+    }
+
+    private Set<String> writtenKeys() {
+        LogTable table = new LogTable(0);
+        manager.refreshDataFrame((prefix, inputs) -> inputs.toLog(table.getSubtable(prefix)));
+        Set<String> keys = new HashSet<>();
+        for (String key : table.getAll(false).keySet()) {
+            keys.add(key.substring(1));
+        }
+        return keys;
     }
 
     @Test

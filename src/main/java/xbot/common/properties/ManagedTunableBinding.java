@@ -1,5 +1,6 @@
 package xbot.common.properties;
 
+import org.littletonrobotics.junction.LogTable;
 import org.littletonrobotics.junction.inputs.LoggableInputs;
 
 import org.wpilib.tunable.TunableBase;
@@ -12,6 +13,7 @@ abstract class ManagedTunableBinding {
     private final TunableLevel level;
     protected final boolean replay;
     private boolean published;
+    private boolean logPending = true;
 
     ManagedTunableBinding(String key, TunableLevel level, boolean replay) {
         this.key = key;
@@ -40,6 +42,22 @@ abstract class ManagedTunableBinding {
     abstract TunableBase tunable();
 
     abstract LoggableInputs logInputs();
+
+    final void markLogPending() {
+        logPending = true;
+    }
+
+    final boolean isLogPending() {
+        return logPending;
+    }
+
+    final void writeLogIfPending(LogTable table) {
+        if (logPending) {
+            // Clear first so a change made while writing is written again next cycle.
+            logPending = false;
+            logInputs().toLog(table);
+        }
+    }
 
     final boolean publish() {
         if (replay || published) {
