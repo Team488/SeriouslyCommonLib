@@ -1,6 +1,6 @@
 package xbot.common.controls.sensors.wpi_adapters;
 
-import org.wpilib.hardware.rotation.Encoder;
+import org.wpilib.hardware.rotation.QuadratureEncoder;
 
 import dagger.assisted.Assisted;
 import dagger.assisted.AssistedFactory;
@@ -14,7 +14,7 @@ import xbot.common.properties.TunableFactory;
 
 public class EncoderWPIAdapter extends XEncoder {
 
-    Encoder internalEncoder;
+    QuadratureEncoder internalEncoder;
 
     @AssistedFactory
     public abstract static class EncoderWPIAdapterFactory implements XEncoderFactory {
@@ -27,7 +27,7 @@ public class EncoderWPIAdapter extends XEncoder {
             @Assisted("defaultDistancePerPulse") double defaultDistancePerPulse, @Assisted("owningSystemPrefix") String owningSystemPrefix,
             TunableFactory tunableFactory, DevicePolice police, DataFrameRegistry dataFrameRegistry) {
         super(name, aChannel, bChannel, defaultDistancePerPulse, owningSystemPrefix, tunableFactory, police, dataFrameRegistry);
-        internalEncoder = new Encoder(aChannel, bChannel);
+        internalEncoder = new QuadratureEncoder(aChannel, bChannel);
     }
 
     protected double getRate() {

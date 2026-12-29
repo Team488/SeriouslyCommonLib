@@ -1,11 +1,15 @@
 package xbot.common.controls.sensors;
 
+import org.wpilib.units.measure.Voltage;
+
 import xbot.common.advantage.DataFrameRefreshable;
 import xbot.common.command.DataFrameRegistry;
 import xbot.common.controls.XBaseIO;
 import xbot.common.injection.DeviceAddress;
 import xbot.common.injection.DevicePolice;
 import xbot.common.injection.DevicePolice.DeviceType;
+
+import static org.wpilib.units.Units.Volts;
 
 public abstract class XAnalogInput implements XBaseIO, DataFrameRefreshable {
 
@@ -28,16 +32,16 @@ public abstract class XAnalogInput implements XBaseIO, DataFrameRefreshable {
     /**
      * Returns the current unfiltered voltage directly from the device.
      */
-    public abstract double getVoltage();
+    public abstract Voltage getVoltage();
 
     /**
      * Returns the software-window average captured by {@link #refreshDataFrame()}. Reading this value never adds a sample,
      * so multiple consumers see the same value during a robot loop. Before the first data-frame refresh, this falls back to
      * the current raw voltage.
      */
-    public final double getAverageVoltage() {
+    public final Voltage getAverageVoltage() {
         double average = voltageAverager.getAverage();
-        return Double.isNaN(average) ? getVoltage() : average;
+        return Double.isNaN(average) ? getVoltage() : Volts.of(average);
     }
 
     /**
@@ -72,7 +76,7 @@ public abstract class XAnalogInput implements XBaseIO, DataFrameRefreshable {
      */
     @Override
     public final void refreshDataFrame() {
-        voltageAverager.addSample(getVoltage());
+        voltageAverager.addSample(getVoltage().in(Volts));
     }
 
     public abstract boolean getAsDigital(double threshold);

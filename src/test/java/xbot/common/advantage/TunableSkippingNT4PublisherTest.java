@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class TunableSkippingNT4PublisherTest {
@@ -81,7 +82,21 @@ public class TunableSkippingNT4PublisherTest {
 
         publisher.putTable(input);
 
-        assertEquals(424242L, wrapped.lastTable.getTimestamp());
+        assertEquals(424242L, wrapped.lastTable.getTimestampNanos());
+    }
+
+    @Test
+    public void relativeKeysAreReusedAcrossFrames() throws InterruptedException {
+        String relativeKey = publisher.relativeKey("/RealOutputs/Drive/Pose");
+        assertEquals("RealOutputs/Drive/Pose", relativeKey);
+        assertSame(relativeKey, publisher.relativeKey(new String("/RealOutputs/Drive/Pose")));
+
+        for (double value : new double[] { 1.0, 2.0 }) {
+            LogTable input = new LogTable(0L);
+            input.put("RealOutputs/Drive/Pose", value);
+            publisher.putTable(input);
+            assertEquals(value, wrapped.lastTable.get("RealOutputs/Drive/Pose", 0.0), 0.0);
+        }
     }
 
     @Test

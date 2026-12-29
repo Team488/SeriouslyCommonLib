@@ -2,6 +2,7 @@ package xbot.common.subsystems.vision;
 
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.littletonrobotics.junction.Logger;
@@ -9,6 +10,8 @@ import org.littletonrobotics.junction.Logger;
 import org.wpilib.fields.Fields;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.linalg.VecBuilder;
+import org.wpilib.system.Timer;
+import org.wpilib.tunable.TunableBoolean;
 import org.wpilib.tunable.TunableDouble;
 import org.wpilib.util.Alert;
 
@@ -16,6 +19,7 @@ import xbot.common.advantage.DataFrameRefreshable;
 import xbot.common.command.DataFrameRegistry;
 import xbot.common.logging.AlertGroups;
 import xbot.common.properties.TunableFactory;
+import xbot.common.subsystems.vision.AprilTagVisionIO.PoseObservation;
 
 /**
  * Helper class for ingesting data from a single AprilTag vision camera.
@@ -26,6 +30,12 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
     private final AprilTagVisionIO io;
     final VisionIOInputsAutoLogged inputs;
     private final String logPath;
+    private final String tagPosesKey;
+    private final String robotPosesKey;
+    private final String robotPosesAcceptedKey;
+    private final String robotPosesRejectedKey;
+    private final String poseRejectionReasonsKey;
+    private final String stalenessKey;
     private final Alert disconnectedAlert;
     private final Fields aprilTagFieldLayout;
     private final boolean useForPoseEstimates;
@@ -56,10 +66,25 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
     private final List<Pose3d> robotPosesAccepted = new LinkedList<>();
     private final List<Pose3d> robotPosesRejected = new LinkedList<>();
     private final List<VisionPoseObservation> poseObservations = new LinkedList<>();
+    private final List<PoseRejection> poseRejections = new LinkedList<>();
+
+    // Rejection reasons for pose observations
+    enum RejectionReason {
+        Z_ERROR, OUT_OF_BOUNDS
+    }
+
+    record PoseRejection(String camera, RejectionReason reason) {
+    }
 
     public AprilTagVisionCameraHelper(String prefix, TunableFactory tunableFactory, AprilTagVisionIO io, Fields fieldLayout, DataFrameRegistry registry,
             boolean useForPoseEstimates) {
         this.logPath = prefix;
+        this.tagPosesKey = prefix + "/TagPoses";
+        this.robotPosesKey = prefix + "/RobotPoses";
+        this.robotPosesAcceptedKey = prefix + "/RobotPosesAccepted";
+        this.robotPosesRejectedKey = prefix + "/RobotPosesRejected";
+        this.poseRejectionReasonsKey = prefix + "/RobotPosesRejectionReasons";
+        this.stalenessKey = prefix + "/Staleness";
         this.io = io;
         this.inputs = new VisionIOInputsAutoLogged();
         registry.register(this);
@@ -90,6 +115,16 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         calculatePoses();
     }
 
+    void logTelemetry() {
+        Logger.recordOutput(tagPosesKey, tagPoses.toArray(new Pose3d[0]));
+        Logger.recordOutput(robotPosesKey, robotPoses.toArray(new Pose3d[0]));
+        Logger.recordOutput(robotPosesAcceptedKey, robotPosesAccepted.toArray(new Pose3d[0]));
+        Logger.recordOutput(robotPosesRejectedKey, robotPosesRejected.toArray(new Pose3d[0]));
+        Logger.recordOutput(poseRejectionReasonsKey, poseRejections.stream().map(r -> r.reason().name()).toArray(String[]::new));
+        double now = Timer.getMonotonicTimestamp();
+        Logger.recordOutput(stalenessKey, poseObservations.stream().map(p -> (now - p.timestampSeconds())).mapToDouble(Double::doubleValue).toArray());
+    }
+
     public String getLogPath() {
         return logPath;
     }
@@ -118,6 +153,10 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         return poseObservations;
     }
 
+    public List<PoseRejection> getPoseRejections() {
+        return poseRejections;
+    }
+
     public boolean getUseForPoseEstimates() {
         return useForPoseEstimates;
     }
@@ -130,6 +169,7 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         this.robotPosesAccepted.clear();
         this.robotPosesRejected.clear();
         this.poseObservations.clear();
+        this.poseRejections.clear();
 
         // Add the tag poses
         for (int tagId : inputs.tagIds) {
@@ -143,11 +183,13 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
         // Loop over pose observations
         for (var observation : inputs.poseObservations) {
             // Check whether to reject pose
-            boolean rejectPose = shouldRejectObservation(observation);
+            Optional<RejectionReason> rejectionReason = getRejectionReason(observation);
+            boolean rejectPose = rejectionReason.isPresent();
             // Add pose to log
             robotPoses.add(observation.pose());
             if (rejectPose) {
                 robotPosesRejected.add(observation.pose());
+                poseRejections.add(new PoseRejection(logPath, rejectionReason.get()));
             } else {
                 robotPosesAccepted.add(observation.pose());
             }
@@ -168,12 +210,13 @@ class AprilTagVisionCameraHelper implements DataFrameRefreshable {
                 || pose.getY() > aprilTagFieldLayout.loadField().getFieldWidth();
     }
 
-    private boolean shouldRejectObservation(AprilTagVisionIO.PoseObservation observation) {
-        boolean shouldReject = false;
-        shouldReject |= observation.tagCount() == 0; // Must have at least one tag
-        // For teesting purpposes, remove for real comp.
-        // shouldReject |= isObservationOutOfBounds(observation.pose());
-
-        return shouldReject;
+    private Optional<RejectionReason> getRejectionReason(PoseObservation observation) {
+        if (Math.abs(observation.pose().getZ()) > maxZError.get()) {
+            return Optional.of(RejectionReason.Z_ERROR);
+        }
+        if (isObservationOutOfBounds(observation.pose())) {
+            return Optional.of(RejectionReason.OUT_OF_BOUNDS);
+        }
+        return Optional.empty();
     }
 }

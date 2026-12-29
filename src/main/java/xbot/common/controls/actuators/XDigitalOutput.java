@@ -24,19 +24,5 @@ public abstract class XDigitalOutput implements XBaseIO {
 
     public abstract void set(boolean value);
 
-    /**
-     * Set the PWM frequency of ALL DIGITAL OUTPUT PWM CHANNELS
-     *
-     * @param frequency
-     *            PWM frequency
-     */
-    public abstract void setPWMRate(double frequency);
-
-    public abstract void enablePWM(double initialDutyCycle);
-
-    public abstract void updateDutyCycle(double dutyCycle);
-
-    public abstract void disablePWM();
-
     public abstract boolean get();
 }
