@@ -53,7 +53,7 @@ public class TunableSkippingNT4Publisher implements LogDataReceiver {
 
     @Override
     public void putTable(LogTable table) throws InterruptedException {
-        LogTable filtered = new LogTable(table.getTimestamp());
+        LogTable filtered = new LogTable(table.getTimestampNanos());
         for (Map.Entry<String, LogValue> entry : table.getAll(false).entrySet()) {
             String key = entry.getKey();
             if (key.startsWith(DENY_PREFIX)) {

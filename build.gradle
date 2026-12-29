@@ -1,6 +1,6 @@
 plugins {
     id "java"
-    id "org.wpilib.GradleRIO" version "2027.0.0-alpha-7"
+    id "org.wpilib.GradleRIO" version "2027.1-1.0-beta"
     id "com.gradleup.shadow" version "9.3.0"
     id 'scala'
     id 'checkstyle'
@@ -40,6 +40,15 @@ configurations {
     nativeBundle
 }
 
+// GradleRIO 2027.1-1.0-beta reads the manifest of every compile classpath jar and fails on
+// javax.inject:1 (pulled in by Dagger), which has none. jakarta.inject-api 1.0.x provides the
+// same javax.inject API in a jar with a manifest.
+configurations.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute module('javax.inject:javax.inject') using module('jakarta.inject:jakarta.inject-api:1.0.5')
+    }
+}
+
 // In this section you declare the dependencies for your production and test code
 dependencies {
     annotationProcessor wpi.java.deps.wpilibAnnotations()
@@ -72,7 +81,7 @@ dependencies {
     testImplementation 'org.scalatest:scalatest_2.11:3.0.0'
 
     def akitJson = new groovy.json.JsonSlurper().parseText(new File(projectDir.getAbsolutePath() + "/vendordeps/AdvantageKit.json").text)
-    annotationProcessor "org.littletonrobotics.akit:akit-autolog:$akitJson.version"
+    annotationProcessor "org.littletonrobotics.akit:akit-processor:$akitJson.version"
 }
 
 // Simulation configuration (e.g. environment variables).

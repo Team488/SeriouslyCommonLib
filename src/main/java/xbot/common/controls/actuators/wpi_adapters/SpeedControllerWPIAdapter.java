@@ -1,6 +1,6 @@
 package xbot.common.controls.actuators.wpi_adapters;
 
-import org.wpilib.drivers.motor.Talon;
+import org.wpilib.drivers.motor.PWMTalonSRX;
 import org.wpilib.hardware.motor.PWMMotorController;
 
 import dagger.assisted.Assisted;
@@ -21,7 +21,7 @@ public class SpeedControllerWPIAdapter extends XSpeedController {
     @AssistedInject
     public SpeedControllerWPIAdapter(@Assisted("channel") int channel, DevicePolice police) {
         super(channel, police);
-        controller = new Talon(channel);
+        controller = new PWMTalonSRX(channel);
     }
 
     public double get() {

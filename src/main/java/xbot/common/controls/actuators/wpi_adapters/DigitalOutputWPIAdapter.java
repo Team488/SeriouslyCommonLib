@@ -33,26 +33,6 @@ public class DigitalOutputWPIAdapter extends XDigitalOutput {
     }
 
     @Override
-    public void setPWMRate(double frequency) {
-        adapter.setPWMRate(frequency);
-    }
-
-    @Override
-    public void enablePWM(double initialDutyCycle) {
-        adapter.enablePWM(initialDutyCycle);
-    }
-
-    @Override
-    public void updateDutyCycle(double dutyCycle) {
-        adapter.updateDutyCycle(dutyCycle);
-    }
-
-    @Override
-    public void disablePWM() {
-        adapter.disablePWM();
-    }
-
-    @Override
     public boolean get() {
         return adapter.get();
     }
