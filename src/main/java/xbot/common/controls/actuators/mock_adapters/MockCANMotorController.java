@@ -28,6 +28,8 @@ import xbot.common.resiliency.DeviceHealth;
 import static org.wpilib.units.Units.Amps;
 import static org.wpilib.units.Units.RPM;
 import static org.wpilib.units.Units.Rotations;
+import static org.wpilib.units.Units.RotationsPerSecond;
+import static org.wpilib.units.Units.Seconds;
 import static org.wpilib.units.Units.Volts;
 
 /**
@@ -47,6 +49,7 @@ public class MockCANMotorController extends XCANMotorController {
     private Angle targetPosition = Rotations.zero();
     private AngularVelocity targetVelocity = RPM.zero();
     private AngularVelocity velocity = RPM.zero();
+    private Time positionLatency = Seconds.zero();
     public double p;
     public double i;
     public double d;
@@ -229,5 +232,17 @@ public class MockCANMotorController extends XCANMotorController {
         inputs.angularVelocity = getRawVelocity_internal();
         inputs.voltage = voltage;
         inputs.current = current;
+        inputs.latencyCompensatedAngle = inputs.angle.plus(Rotations.of(inputs.angularVelocity.in(RotationsPerSecond) * positionLatency.in(Seconds)));
+    }
+
+    /**
+     * Sets how old the simulated position is, so the latency compensated position is extrapolated by velocity over this
+     * time (as a CTRE device would). Defaults to zero.
+     *
+     * @param positionLatency
+     *            the simulated position latency
+     */
+    public void setPositionLatency(Time positionLatency) {
+        this.positionLatency = positionLatency;
     }
 }

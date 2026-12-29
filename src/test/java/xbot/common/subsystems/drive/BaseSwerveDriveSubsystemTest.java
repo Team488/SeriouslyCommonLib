@@ -26,7 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.wpilib.units.Units.MetersPerSecond;
+import static org.wpilib.units.Units.Rotations;
 import static org.wpilib.units.Units.RotationsPerSecond;
+import static org.wpilib.units.Units.Seconds;
 
 public class BaseSwerveDriveSubsystemTest extends BaseCommonLibTest {
     BaseSwerveDriveSubsystem subsystem;
@@ -112,6 +114,22 @@ public class BaseSwerveDriveSubsystemTest extends BaseCommonLibTest {
 
         assertEquals(subsystem.getFrontLeftSwerveModuleSubsystem().getDriveSubsystem().getCurrentValue(),
                 MetersPerSecond.of(subsystem.getCurrentSwerveStates().frontLeft().velocity).in(MetersPerSecond), 0.001);
+    }
+
+    @Test
+    public void modulePositionIsLatencyCompensated() {
+        var module = subsystem.getFrontLeftSwerveModuleSubsystem();
+        var driveMotor = (MockCANMotorController) module.getDriveSubsystem().getMotorController().get();
+        driveMotor.setRawPosition(Rotations.of(10));
+        driveMotor.setRawVelocity(RotationsPerSecond.of(20));
+        driveMotor.setPositionLatency(Seconds.of(0.025));
+
+        getInjectorComponent().dataFrameRegistry().refreshAll();
+
+        double metersPerRotation = module.getDriveSubsystem().getLatencyCompensatedPositionValue() / 10.5;
+        assertEquals(10 * metersPerRotation, module.getDriveSubsystem().getCurrentPositionValue(), 1e-9);
+        assertEquals(10.5 * metersPerRotation, module.getCurrentPosition().distance, 1e-9);
+        assertTrue(metersPerRotation > 0);
     }
 
     @Test

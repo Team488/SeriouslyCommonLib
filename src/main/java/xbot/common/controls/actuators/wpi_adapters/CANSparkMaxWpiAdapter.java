@@ -277,6 +277,8 @@ public class CANSparkMaxWpiAdapter extends XCANMotorController {
         inputs.angularVelocity = getRawVelocity_internal();
         inputs.voltage = getVoltage_internal();
         inputs.current = getCurrent_internal();
+        // REVLib doesn't expose when a frame was sampled, so the position can't be latency compensated.
+        inputs.latencyCompensatedAngle = inputs.angle;
     }
 
     @Override

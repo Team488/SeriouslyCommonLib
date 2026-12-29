@@ -462,6 +462,43 @@ public abstract class XCANMotorController implements DataFrameRefreshable {
     }
 
     /**
+     * Get the position reported by the motor controller, extrapolated by its velocity over the time since the device
+     * sampled it. Prefer this over {@link #getRawPosition()} for odometry, where a stale position makes the robot appear to
+     * lag behind where it really is.
+     *
+     * @apiNote Angle scaling factors configured on the motor controller are ignored. Controllers that can't measure latency
+     *          return the uncompensated position.
+     * @return The latency compensated position.
+     */
+    public Angle getRawLatencyCompensatedPosition() {
+        return inputs.latencyCompensatedAngle;
+    }
+
+    /**
+     * Get the position reported by the motor controller, extrapolated by its velocity over the time since the device
+     * sampled it.
+     *
+     * @apiNote Angle scaling factors configured on the motor controller are applied.
+     * @return The latency compensated position.
+     * @see #getRawLatencyCompensatedPosition()
+     */
+    public Angle getLatencyCompensatedPosition() {
+        return convertRawAngleToScaledAngle(getRawLatencyCompensatedPosition());
+    }
+
+    /**
+     * Get the position reported by the motor controller, extrapolated by its velocity over the time since the device
+     * sampled it.
+     *
+     * @apiNote Distance per angle scaling factors configured on the motor controller are applied.
+     * @return The latency compensated position.
+     * @see #getRawLatencyCompensatedPosition()
+     */
+    public Distance getLatencyCompensatedPositionAsDistance() {
+        return convertRawAngleToDistance(getRawLatencyCompensatedPosition());
+    }
+
+    /**
      * Override the position of the motor controller.
      * <p>
      * Typically, this would be called to zero the reported position of the motor as part of a calibration routine.

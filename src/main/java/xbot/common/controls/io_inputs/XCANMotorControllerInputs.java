@@ -15,6 +15,11 @@ import static org.wpilib.units.Units.Volts;
 @AutoLog
 public class XCANMotorControllerInputs {
     public Angle angle = Rotations.zero();
+    /**
+     * {@link #angle} extrapolated by the velocity over the signal's latency, so it estimates the position at the time the
+     * inputs were refreshed. Equal to {@link #angle} on controllers that can't measure latency.
+     */
+    public Angle latencyCompensatedAngle = Rotations.zero();
     public AngularVelocity angularVelocity = RPM.zero();
     public Voltage voltage = Volts.zero();
     public Current current = Amps.zero();
