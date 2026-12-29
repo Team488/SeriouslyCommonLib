@@ -14,6 +14,8 @@ import dagger.assisted.AssistedInject;
 import xbot.common.controls.sensors.XAnalogInput.XAnalogInputFactory;
 import xbot.common.properties.TunableFactory;
 
+import static org.wpilib.units.Units.Volts;
+
 public class AnalogDistanceSensor extends XAnalogDistanceSensor {
 
     private static final int AVERAGE_SAMPLE_WINDOW = 4;
@@ -49,7 +51,7 @@ public class AnalogDistanceSensor extends XAnalogDistanceSensor {
 
     @Override
     public double getDistance() {
-        double voltage = isAveragingEnabled ? input.getAverageVoltage() : input.getVoltage();
+        double voltage = (isAveragingEnabled ? input.getAverageVoltage() : input.getVoltage()).in(Volts);
         return (voltageMap.applyAsDouble(voltage + voltageOffset.get()) + distanceOffset.get()) * scalarMultiplier.get();
     }
 

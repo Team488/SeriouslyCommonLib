@@ -7,6 +7,7 @@ import com.revrobotics.spark.SparkBase;
 import com.revrobotics.spark.SparkLowLevel;
 import com.revrobotics.spark.SparkMax;
 import com.revrobotics.spark.config.SparkBaseConfig;
+import com.revrobotics.spark.config.SparkExtendedConfig;
 import com.revrobotics.spark.config.SparkMaxConfig;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -67,13 +68,14 @@ public class CANSparkMaxWpiAdapter extends XCANMotorController {
             PowerDistributionProperties pdProperties) {
         super(info, owningSystemPrefix, tunableFactory, police, pidTunablePrefix, defaultPIDProperties, dataFrameRegistry, pdProperties);
 
-        this.internalSparkMax = new SparkMax(info.busId().toWpiCANPort().value, info.deviceId(), SparkLowLevel.MotorType.kBrushless);
+        this.internalSparkMax = new SparkMax(info.busId().toWpiCANPort(), info.deviceId(), SparkLowLevel.MotorType.kBrushless);
         setConfiguration(info.outputConfig());
     }
 
     @Override
     public void setConfiguration(CANMotorControllerOutputConfig outputConfig) {
-        var config = new SparkMaxConfig().inverted(outputConfig.inversionType == CANMotorControllerOutputConfig.InversionType.Inverted)
+        SparkExtendedConfig config = new SparkMaxConfig();
+        config.inverted(outputConfig.inversionType == CANMotorControllerOutputConfig.InversionType.Inverted)
                 .idleMode(outputConfig.neutralMode == CANMotorControllerOutputConfig.NeutralMode.Brake ? SparkBaseConfig.IdleMode.kBrake
                         : SparkBaseConfig.IdleMode.kCoast);
 

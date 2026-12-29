@@ -82,7 +82,7 @@ public class TunableSkippingNT4PublisherTest {
 
         publisher.putTable(input);
 
-        assertEquals(424242L, wrapped.lastTable.getTimestamp());
+        assertEquals(424242L, wrapped.lastTable.getTimestampNanos());
     }
 
     @Test

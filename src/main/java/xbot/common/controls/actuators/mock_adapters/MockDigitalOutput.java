@@ -27,26 +27,6 @@ public class MockDigitalOutput extends XDigitalOutput {
     }
 
     @Override
-    public void setPWMRate(double frequency) {
-        // Unsupported in mock implementation.
-    }
-
-    @Override
-    public void enablePWM(double initialDutyCycle) {
-        // Unsupported in mock implementation.
-    }
-
-    @Override
-    public void updateDutyCycle(double dutyCycle) {
-        // Unsupported in mock implementation.
-    }
-
-    @Override
-    public void disablePWM() {
-        // Unsupported in mock implementation.
-    }
-
-    @Override
     public boolean get() {
         return value;
     }

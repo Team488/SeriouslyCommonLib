@@ -1,6 +1,7 @@
 package xbot.common.controls.sensors.wpi_adapters;
 
 import org.wpilib.hardware.discrete.AnalogInput;
+import org.wpilib.units.measure.Voltage;
 
 import dagger.assisted.Assisted;
 import dagger.assisted.AssistedFactory;
@@ -9,6 +10,8 @@ import dagger.assisted.AssistedInject;
 import xbot.common.command.DataFrameRegistry;
 import xbot.common.controls.sensors.XAnalogInput;
 import xbot.common.injection.DevicePolice;
+
+import static org.wpilib.units.Units.Volts;
 
 public class AnalogInputWPIAdapater extends XAnalogInput {
     AnalogInput input;
@@ -24,12 +27,9 @@ public class AnalogInputWPIAdapater extends XAnalogInput {
         input = new AnalogInput(channel);
     }
 
-    public int getValue() {
-        return input.getValue();
-    }
-
-    public double getVoltage() {
-        return input.getVoltage();
+    @Override
+    public Voltage getVoltage() {
+        return Volts.of(input.getVoltage());
     }
 
     public AnalogInput getInternalDevice() {
@@ -43,6 +43,6 @@ public class AnalogInputWPIAdapater extends XAnalogInput {
 
     @Override
     public boolean getAsDigital(double threshold) {
-        return getVoltage() >= threshold;
+        return input.getVoltage() >= threshold;
     }
 }

@@ -18,7 +18,8 @@ public class CANBusIdTest {
     public void convertsNativePortsWithoutLosingBusIdentity(CANPort port) {
         CANBusId bus = CANBusId.fromPort(port);
         assertSame(port, bus.toWpiCANPort());
-        assertEquals("can_s" + port.value, bus.toPhoenixCANBus().getName());
+        String expectedPhoenixName = port.value < CANPort.CAN_D0.value ? "can_s" + port.value : "can_d" + (port.value - CANPort.CAN_D0.value);
+        assertEquals(expectedPhoenixName, bus.toPhoenixCANBus().getName());
     }
 
     @ParameterizedTest
