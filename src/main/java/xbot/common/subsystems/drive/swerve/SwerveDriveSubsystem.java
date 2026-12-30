@@ -9,6 +9,7 @@ import org.apache.logging.log4j.Logger;
 
 import org.wpilib.tunable.TunableBoolean;
 import org.wpilib.tunable.TunableDouble;
+import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.Distance;
 
 import xbot.common.command.BaseSimpleSetpointSubsystem;
@@ -23,6 +24,7 @@ import static org.wpilib.units.Units.Meters;
 import static org.wpilib.units.Units.RPM;
 import static org.wpilib.units.Units.Rotations;
 import static org.wpilib.units.Units.RotationsPerSecond;
+import static org.wpilib.units.Units.Seconds;
 
 @SwerveSingleton
 public class SwerveDriveSubsystem extends BaseSimpleSetpointSubsystem {
@@ -32,6 +34,9 @@ public class SwerveDriveSubsystem extends BaseSimpleSetpointSubsystem {
 
     private final TunableDouble metersPerMotorRotation;
     private final TunableBoolean enableDrivePid;
+    private final TunableDouble maxPositionLatencySeconds;
+    private Angle lastAcceptedPosition = Rotations.zero();
+    private boolean positionRejected = false;
     private final double minVelocityToEngagePid;
     private double targetVelocity;
 
@@ -49,6 +54,7 @@ public class SwerveDriveSubsystem extends BaseSimpleSetpointSubsystem {
         this.metersPerMotorRotation = tunableFactory.createDouble("MetersPerMotorRotation",
                 metersPerMotorRotationFromGearRatioAndWheelDiameter(electricalContract.getDriveGearRatio(), electricalContract.getDriveWheelDiameter()));
         this.enableDrivePid = tunableFactory.createBoolean("EnableDrivePID", true);
+        this.maxPositionLatencySeconds = tunableFactory.createDouble("MaxPositionLatencySeconds", 0.1);
         this.minVelocityToEngagePid = 0.01;
 
         if (electricalContract.isDriveReady()) {
@@ -131,9 +137,16 @@ public class SwerveDriveSubsystem extends BaseSimpleSetpointSubsystem {
 
     /**
      * Gets the current position in meters, extrapolated by velocity over the motor's signal latency. Use this for odometry.
+     * While the data is older than MaxPositionLatencySeconds, this holds the last accepted position.
      */
     public double getLatencyCompensatedPositionValue() {
-        return getMotorController().map(mc -> mc.getLatencyCompensatedPosition().in(Rotations) * this.metersPerMotorRotation.get()).orElse(0.0);
+        getMotorController().ifPresent(mc -> {
+            positionRejected = mc.getPositionLatency().in(Seconds) > maxPositionLatencySeconds.get();
+            if (!positionRejected) {
+                lastAcceptedPosition = mc.getLatencyCompensatedPosition();
+            }
+        });
+        return lastAcceptedPosition.in(Rotations) * this.metersPerMotorRotation.get();
     }
 
     @Override
@@ -183,6 +196,7 @@ public class SwerveDriveSubsystem extends BaseSimpleSetpointSubsystem {
     @Override
     public void periodic() {
         aKitLog.record("CurrentVelocity", this.getCurrentValue());
+        aKitLog.record("PositionRejected", positionRejected);
         setupStatusFramesAsNeeded();
         getMotorController().ifPresent(XCANMotorController::periodic);
     }

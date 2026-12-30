@@ -232,7 +232,10 @@ public class MockCANMotorController extends XCANMotorController {
         inputs.angularVelocity = getRawVelocity_internal();
         inputs.voltage = voltage;
         inputs.current = current;
-        inputs.latencyCompensatedAngle = inputs.angle.plus(Rotations.of(inputs.angularVelocity.in(RotationsPerSecond) * positionLatency.in(Seconds)));
+        inputs.positionLatency = positionLatency;
+        // Capped like the TalonFX adapter, so very stale data doesn't extrapolate without bound.
+        double compensationSeconds = Math.min(positionLatency.in(Seconds), 0.1);
+        inputs.latencyCompensatedAngle = inputs.angle.plus(Rotations.of(inputs.angularVelocity.in(RotationsPerSecond) * compensationSeconds));
     }
 
     /**

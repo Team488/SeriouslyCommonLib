@@ -133,6 +133,27 @@ public class BaseSwerveDriveSubsystemTest extends BaseCommonLibTest {
     }
 
     @Test
+    public void staleModulePositionIsRejected() {
+        var module = subsystem.getFrontLeftSwerveModuleSubsystem();
+        var driveMotor = (MockCANMotorController) module.getDriveSubsystem().getMotorController().get();
+        driveMotor.setRawPosition(Rotations.of(10));
+        getInjectorComponent().dataFrameRegistry().refreshAll();
+        double acceptedDistance = module.getCurrentPosition().distance;
+        assertTrue(acceptedDistance > 0);
+
+        driveMotor.setRawPosition(Rotations.of(20));
+        for (double latency : new double[] { 0.2, Double.POSITIVE_INFINITY }) {
+            driveMotor.setPositionLatency(Seconds.of(latency));
+            getInjectorComponent().dataFrameRegistry().refreshAll();
+            assertEquals(acceptedDistance, module.getCurrentPosition().distance, 1e-9);
+        }
+
+        driveMotor.setPositionLatency(Seconds.zero());
+        getInjectorComponent().dataFrameRegistry().refreshAll();
+        assertEquals(2 * acceptedDistance, module.getCurrentPosition().distance, 1e-9);
+    }
+
+    @Test
     public void setTargetSwerveStates() {
         subsystem.setTargetSwerveStates(
                 new SwerveModuleStates(new SwerveModuleVelocity(1, Rotation2d.fromDegrees(90)), new SwerveModuleVelocity(2, Rotation2d.fromDegrees(91)),
