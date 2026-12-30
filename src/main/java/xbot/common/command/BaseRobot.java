@@ -33,6 +33,9 @@ import xbot.common.subsystems.autonomous.AutonomousCommandSelector;
  */
 public abstract class BaseRobot extends LoggedRobot {
 
+    // REV PDHs ship with CAN ID 1. The HAL rejects PowerDistribution.DEFAULT_MODULE (-1) when the type is REV.
+    private static final int REV_PDH_CAN_ID = 1;
+
     org.apache.logging.log4j.Logger log;
 
     protected TunableManager tunableManager;
@@ -114,7 +117,7 @@ public abstract class BaseRobot extends LoggedRobot {
 
                 // Log power distribution data from the configured module
                 Logger.enablePowerDistributionLogging(
-                        new PowerDistribution(CANPort.CAN_S0, PowerDistribution.DEFAULT_MODULE, PowerDistribution.ModuleType.REV));
+                        new PowerDistribution(CANPort.CAN_S0, REV_PDH_CAN_ID, PowerDistribution.ModuleType.REV));
             } else {
                 setUseTiming(false); // Run as fast as possible
                 String logPath = LogFileUtil.findReplayLog(); // Pull the replay log from AdvantageScope (or prompt the user)
