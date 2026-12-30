@@ -67,7 +67,9 @@ public class MockGyro extends XGyro {
         inputs.pitch = pitch;
         inputs.roll = roll;
         inputs.yawAngularVelocity = yawAngularVelocity;
-        inputs.acceleration = new LinearAcceleration[] { rawAccelX, rawAccelY, rawAccelZ };
+        inputs.accelerationX = rawAccelX;
+        inputs.accelerationY = rawAccelY;
+        inputs.accelerationZ = rawAccelZ;
         inputs.isConnected = true;
     }
 

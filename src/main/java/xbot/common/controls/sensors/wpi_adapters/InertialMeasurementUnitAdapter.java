@@ -71,7 +71,9 @@ public class InertialMeasurementUnitAdapter extends XGyro {
         inputs.yawAngularVelocity = getDeviceYawAngularVelocity();
         inputs.pitch = getDevicePitch();
         inputs.roll = getDeviceRoll();
-        inputs.acceleration = new LinearAcceleration[] { getDeviceRawAccelX(), getDeviceRawAccelY(), getDeviceRawAccelZ() };
+        inputs.accelerationX = getDeviceRawAccelX();
+        inputs.accelerationY = getDeviceRawAccelY();
+        inputs.accelerationZ = getDeviceRawAccelZ();
         inputs.isConnected = isConnected();
     }
 
