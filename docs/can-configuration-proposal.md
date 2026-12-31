@@ -123,6 +123,28 @@ During initial setup, or after a detected disconnect or device reset, the motor
 would not accept motion commands until its configuration is confirmed. Other
 parts of the robot could continue starting and running.
 
+The initial configuration includes the motor's PID gains for every slot and its
+output range (minimum and maximum power). Today `XCANMotorController.periodic()`
+sends tunable PID values only on its first healthy call, and sends the output
+range only when the tunables change. Under this proposal, the library would read
+those starting values when the motor is created and add them to the desired
+configuration before the motor can become ready. This prevents a motor from
+accepting commands while the device still holds gains or limits left over from
+earlier, such as from a previous deploy, before the robot's own values are
+confirmed.
+
+If no value is defined, the library would use PID gains of 0 and an output range
+of -1 to 1. These match the existing `XCANMotorControllerPIDProperties` defaults
+and are safe: zero gains produce no closed-loop output, and the range adds no
+limit beyond the normal power range.
+
+Values may also be supplied before first readiness through other paths, such as
+`setPidDirectly()` or `setPowerRange()`. These calls update the same desired
+configuration and are confirmed together with the defaults and tunables. They
+are always treated as **disable until confirmed** (described below), even if the
+caller asked to continue control. Once the latest values from every path are
+confirmed, the motor becomes ready normally.
+
 The library would also neutralize the previous native control request rather than
 deliberately keep an old target active. If communication is lost, it cannot
 guarantee delivery of a stop request; device-side timeout behavior still matters.
@@ -244,23 +266,50 @@ The common service would start before subsystem constructors need it and would
 own worker shutdown. Subsystems would use the service, not create or close their
 own threads. Normal robot code should not need to manage locks.
 
-## Logging and troubleshooting
+## Logging, troubleshooting, and replay
 
-We propose per-bus and overall metrics under `AsyncCANRequestWorker/`, published
-at 10 Hz. Useful information would include:
+Readiness and request outcomes change what the robot does: they decide whether a
+motor accepts motion commands and what a handle's `poll()` returns. AdvantageKit
+replay must therefore reproduce them loop by loop. `BaseRobot` supports untimed
+replay, which runs as fast as possible, so replay cannot depend on how fast the
+background workers ran during the original match.
+
+### Per-loop logged inputs
+
+At the start of each robot loop, the robot thread would take a snapshot of the
+workers' state. It would record that snapshot as AdvantageKit inputs under
+`AsyncCANRequestWorker/`. All of the robot's readiness checks and handle results
+for that loop would come from this snapshot, not from the workers directly.
+
+Each motor's inputs would include:
+
+- Whether the motor is ready for control or waiting for configuration, and why.
+- The latest accepted and confirmed configuration revisions.
+- Request outcomes that finished since the previous loop: applied, failed,
+  rejected, or replaced. Each handle would get its outcome from these inputs.
+
+Each bus's inputs would include:
 
 - How much work is queued, and which work is deliberately waiting to retry.
 - The current operation and how long it has been running.
 - Time spent ready but waiting for a worker turn.
-- Successful, failed, rejected, and replaced requests.
-- Whether a motor is waiting for configuration or is ready for control.
+- Counts of successful, failed, rejected, and replaced requests.
 
-Workers would maintain measurements, but **AdvantageKit logging would stay on
-the robot thread**. Moving configuration work off-thread is not permission to
-call all logging or robot APIs from any thread.
+These inputs replace a separate 10 Hz metrics stream. They are updated every
+loop, are logged by AdvantageKit on the robot thread, and are the only source of
+readiness information for robot code. Moving configuration work off-thread is not
+permission to call all logging or robot APIs from any thread.
 
 A worker being "busy" includes time waiting for CAN replies. It does not mean
 that it is using an entire CPU core.
+
+### During replay
+
+In replay mode, the library would not start configuration workers or send
+anything to hardware. Readiness, revisions, and handle outcomes would be read
+from the logged inputs. The same robot code would then make the same decisions in
+the same loops as in the original run, including during recovery and when a newer
+request replaces an older one.
 
 ## What is included, and what is not?
 
@@ -290,6 +339,13 @@ Before hardware testing, controllable fake devices would check that:
 - Lost replies, failed reads, and old results never produce false confirmation.
 - Disabled updates stay gated through failures, timeouts, and replacement.
 - Recovery does not send an old motion target.
+- A motor does not become ready until its initial PID gains and output range
+  are submitted and confirmed, even if a setter asked to continue control.
+  Undefined values use PID gains of 0 and an output range of -1 to 1.
+- Replaying a recorded run makes the same readiness and motion-gating decisions,
+  and returns the same handle outcomes, as the original run. This includes
+  recovery and request replacement. Replay does not start workers or write to
+  hardware.
 - Shutdown releases workers and waiting callers.
 - Ordinary unchanged loops, retries, and metric capture avoid recurring
   library-created allocations after warm-up.
