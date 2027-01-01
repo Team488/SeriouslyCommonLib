@@ -63,6 +63,12 @@ public class CANTalonFxWpiAdapter extends XCANMotorController {
     private final TalonFX internalTalonFx;
     private static final org.apache.logging.log4j.Logger log = LogManager.getLogger(CANTalonFxWpiAdapter.class);
 
+    /**
+     * The most latency to extrapolate position over. Normal CAN latency is a few milliseconds; anything much larger means
+     * the data is stale and extrapolating from the last velocity would be a guess.
+     */
+    private static final double MAX_POSITION_LATENCY_COMPENSATION_SECONDS = 0.1;
+
     private final StatusSignal<Angle> rotorPositionSignal;
     private final StatusSignal<AngularVelocity> rotorVelocitySignal;
     private final StatusSignal<Voltage> motorVoltageSignal;
@@ -415,6 +421,19 @@ public class CANTalonFxWpiAdapter extends XCANMotorController {
         inputs.angularVelocity = getRawVelocity_internal();
         inputs.voltage = getVoltage_internal();
         inputs.current = getCurrent_internal();
+        inputs.latencyCompensatedAngle = getRawLatencyCompensatedPosition_internal();
+    }
+
+    /**
+     * Must be called right after the signals are refreshed, since the latency is measured against the current time.
+     */
+    private Angle getRawLatencyCompensatedPosition_internal() {
+        // getLatencyCompensatedValue doesn't check signal status, so a disconnected device would keep extrapolating
+        // from its last velocity. Only compensate when both signals are fresh.
+        if (!rotorPositionSignal.getStatus().isOK() || !rotorVelocitySignal.getStatus().isOK()) {
+            return rotorPositionSignal.getValue();
+        }
+        return BaseStatusSignal.getLatencyCompensatedValue(rotorPositionSignal, rotorVelocitySignal, MAX_POSITION_LATENCY_COMPENSATION_SECONDS);
     }
 
     private boolean invokeWithRetry(Supplier<StatusCode> applyFunction, int retryCount) {

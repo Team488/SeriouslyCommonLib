@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.wpilib.units.Units.Meters;
 import static org.wpilib.units.Units.Rotations;
 import static org.wpilib.units.Units.RotationsPerSecond;
+import static org.wpilib.units.Units.Seconds;
 
 public class CANMotorControllerTest extends BaseCommonLibTest {
 
@@ -50,6 +51,26 @@ public class CANMotorControllerTest extends BaseCommonLibTest {
         assertEquals(0, mockMotor.d, 0.001);
         assertEquals(0, mockMotor.f, 0.001);
         assertEquals(0, mockMotor.g, 0.001);
+    }
+
+    @Test
+    public void latencyCompensatedPositionExtrapolatesByVelocity() {
+        CANMotorControllerInfo info = CANMotorControllerInfo.builder("LatencyTest").withType(MotorControllerType.TalonFx).withCanBus(CANBusId.Canivore, 2)
+                .build();
+        var motor = (MockCANMotorController) getInjectorComponent().motorControllerFactory().create(info, "TestOwningPrefix", "TestPIDPrefix", null);
+        motor.setRawPosition(Rotations.of(5));
+        motor.setRawVelocity(RotationsPerSecond.of(10));
+
+        motor.refreshDataFrame();
+        assertEquals(5, motor.getRawLatencyCompensatedPosition().in(Rotations), 1e-9, "No latency means no compensation");
+
+        motor.setPositionLatency(Seconds.of(0.02));
+        motor.setAngleScaleFactor(Rotations.per(Rotations).of(0.5));
+        motor.refreshDataFrame();
+
+        assertEquals(5, motor.getRawPosition().in(Rotations), 1e-9);
+        assertEquals(5.2, motor.getRawLatencyCompensatedPosition().in(Rotations), 1e-9);
+        assertEquals(2.6, motor.getLatencyCompensatedPosition().in(Rotations), 1e-9);
     }
 
     @Test

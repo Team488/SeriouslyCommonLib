@@ -129,6 +129,13 @@ public class SwerveDriveSubsystem extends BaseSimpleSetpointSubsystem {
         return getMotorController().map(mc -> mc.getPosition().in(Rotations) * this.metersPerMotorRotation.get()).orElse(0.0);
     }
 
+    /**
+     * Gets the current position in meters, extrapolated by velocity over the motor's signal latency. Use this for odometry.
+     */
+    public double getLatencyCompensatedPositionValue() {
+        return getMotorController().map(mc -> mc.getLatencyCompensatedPosition().in(Rotations) * this.metersPerMotorRotation.get()).orElse(0.0);
+    }
+
     @Override
     public void setPower(Double power) {
         getMotorController().ifPresent(mc -> mc.setPower(power));

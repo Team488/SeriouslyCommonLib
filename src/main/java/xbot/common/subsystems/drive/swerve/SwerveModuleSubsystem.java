@@ -175,7 +175,7 @@ public class SwerveModuleSubsystem extends BaseSubsystem implements DataFrameRef
         this.currentState.velocity = getDriveSubsystem().getCurrentValue();
         this.currentState.angle = getSteeringSubsystem().getCurrentRotation();
 
-        this.currentPosition.distance = getDriveSubsystem().getCurrentPositionValue();
+        this.currentPosition.distance = getDriveSubsystem().getLatencyCompensatedPositionValue();
         this.currentPosition.angle = getSteeringSubsystem().getCurrentRotation();
     }
 }
