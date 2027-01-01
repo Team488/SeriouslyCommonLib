@@ -104,20 +104,31 @@ public final class AsyncCANRequestService implements BackgroundService {
     /** Registers one device's loop inputs before workers are given its callback. */
     public boolean registerConfiguration(String key, ConfigurationLoopState state, Consumer<CANConfigurationInputs> capture) {
         if (key == null || state == null || capture == null || background.isClosed()) {
-            if (state != null) {
-                state.close();
-            }
+            closeUnregisteredState(state);
             return false;
         }
         for (int index = 0; index < configurations.size(); index++) {
-            if (configurations.get(index).key.equals("AsyncCANRequestWorker/Devices/" + key)) {
-                state.close();
-                RobotAssertionManager.fail("Duplicate CAN configuration input key: " + key);
+            ConfigurationRegistration registration = configurations.get(index);
+            if (registration.key.equals("AsyncCANRequestWorker/Devices/" + key) || registration.state == state) {
+                closeUnregisteredState(state);
+                RobotAssertionManager.fail("Duplicate CAN configuration input key or state: " + key);
                 return false;
             }
         }
         configurations.add(new ConfigurationRegistration("AsyncCANRequestWorker/Devices/" + key, state, capture));
         return true;
+    }
+
+    private void closeUnregisteredState(ConfigurationLoopState state) {
+        if (state == null) {
+            return;
+        }
+        for (int index = 0; index < configurations.size(); index++) {
+            if (configurations.get(index).state == state) {
+                return;
+            }
+        }
+        state.close();
     }
 
     /** Captures and logs one frame before robot decisions. Replay loads it without consulting workers. */
@@ -127,7 +138,7 @@ public final class AsyncCANRequestService implements BackgroundService {
     }
 
     boolean refreshDataFrame(BiConsumer<String, LoggableInputs> processInputs) {
-        if (Thread.currentThread() != publicationThread || isWorkerThread()) {
+        if (Thread.currentThread() != publicationThread || isWorkerThread() || background.isClosed()) {
             return false;
         }
         if (!replay) {
@@ -138,17 +149,29 @@ public final class AsyncCANRequestService implements BackgroundService {
                 buses[index].recordMetrics();
             }
             for (int index = 0; index < configurations.size(); index++) {
+                if (background.isClosed()) {
+                    return false;
+                }
                 ConfigurationRegistration registration = configurations.get(index);
-                registration.capture.accept(registration.state.inputs());
-                registration.state.captureOutcomes();
+                try {
+                    registration.capture.accept(registration.state.inputs());
+                    registration.state.captureOutcomes();
+                } catch (RuntimeException failure) {
+                    String detail = "CAN configuration collector failed: " + registration.key;
+                    registration.state.captureFailure(detail);
+                    RobotAssertionManager.throwException(detail, failure);
+                }
             }
         }
         for (int index = 0; index < configurations.size(); index++) {
+            if (background.isClosed()) {
+                return false;
+            }
             ConfigurationRegistration registration = configurations.get(index);
             processInputs.accept(registration.key, registration.state.inputs());
             registration.state.publish();
         }
-        return true;
+        return !background.isClosed();
     }
 
     /** Sets the unavailable-device retry delay before startup, capped at 250 ms. Rejection preserves its prior value. */

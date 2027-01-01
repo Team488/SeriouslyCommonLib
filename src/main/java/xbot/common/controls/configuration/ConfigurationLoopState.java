@@ -19,6 +19,8 @@ public final class ConfigurationLoopState {
     private long nextRequestId;
     private long publishedGeneration;
     private long publishedRevision;
+    private long publishedConfirmedRevision = -1;
+    private boolean publishedSupported;
     private boolean disablingBarrier;
     private boolean closed;
     private boolean hasBeenReady;
@@ -33,21 +35,35 @@ public final class ConfigurationLoopState {
         return inputs;
     }
 
-    /** Tracks an explicit caller operation, including rejection, even when another handle observes the same revision. */
-    public synchronized ConfigurationApplyHandle observe(ConfigurationApplyHandle delegate, boolean disablesControl) {
-        return observe(delegate, disablesControl, true);
-    }
-
+    /** Callers explicitly distinguish accepted work from rejection, which must not replace the protected revision. */
     public synchronized ConfigurationApplyHandle observe(ConfigurationApplyHandle delegate, boolean disablesControl, boolean accepted) {
+        LoopHandle handle = new LoopHandle(++nextRequestId, delegate);
+        if (closed) {
+            handle.cancel();
+            return handle;
+        }
         if (accepted && disablesControl) {
             disablingBarrier = true;
         }
-        LoopHandle handle = new LoopHandle(++nextRequestId, delegate);
         if (accepted) {
             latestAccepted = handle;
         }
         pending.add(handle);
         return handle;
+    }
+
+    /** Discard a collector's partial writes and publish a gated frame with the last validated revisions. */
+    synchronized void captureFailure(String detail) {
+        disablingBarrier = true;
+        inputs.supported = publishedSupported;
+        inputs.healthy = false;
+        inputs.ready = false;
+        inputs.synchronizedConfiguration = false;
+        inputs.desiredRevision = publishedRevision;
+        inputs.confirmedRevision = publishedConfirmedRevision;
+        inputs.connectionGeneration = publishedGeneration;
+        inputs.detail = detail;
+        inputs.clearOutcomes();
     }
 
     /** Capture after the device's raw state, before logging. Called only on the robot thread. */
@@ -84,6 +100,9 @@ public final class ConfigurationLoopState {
 
     /** Apply only the just-logged live frame, or the replay-loaded frame. No hardware reads or wall-clock decisions. */
     public synchronized void publish() {
+        if (closed) {
+            return;
+        }
         int count = inputs.requestIds.length;
         if (inputs.requestedRevisions.length != count || inputs.outcomeConfirmedRevisions.length != count
                 || inputs.outcomes.length != count || inputs.outcomeDetails.length != count) {
@@ -136,6 +155,8 @@ public final class ConfigurationLoopState {
         }
         publishedGeneration = inputs.connectionGeneration;
         publishedRevision = inputs.desiredRevision;
+        publishedConfirmedRevision = inputs.confirmedRevision;
+        publishedSupported = inputs.supported;
         for (int i = 0; i < count; i++) {
             LoopHandle handle = find(inputs.requestIds[i]);
             handle.requested = inputs.requestedRevisions[i];
@@ -199,9 +220,14 @@ public final class ConfigurationLoopState {
                 inputs.connectionGeneration, synchronizedConfiguration(), inputs.detail);
     }
 
-    /** Shutdown releases waiters; normal loop outcomes remain input-frame driven. */
+    /** Shutdown retains cancellation for pending handles and releases waiters without replacing historical results. */
     public synchronized void close() {
         closed = true;
+        captureFailure("Device or service closed");
+        for (int index = 0; index < pending.size(); index++) {
+            pending.get(index).cancel();
+        }
+        pending.clear();
         notifyAll();
     }
 
@@ -216,6 +242,11 @@ public final class ConfigurationLoopState {
         LoopHandle(long id, ConfigurationApplyHandle delegate) {
             this.id = id;
             this.delegate = delegate;
+        }
+
+        private void cancel() {
+            result = Optional.of(new ConfigurationApplyResult(ConfigurationApplyOutcome.CANCELLED, requested,
+                    publishedConfirmedRevision, "Device or service closed"));
         }
 
         @Override
@@ -250,9 +281,6 @@ public final class ConfigurationLoopState {
                 if (result.isPresent()) {
                     return result.get();
                 }
-                if (closed) {
-                    return transientResult(ConfigurationApplyOutcome.CANCELLED, "Device or service closed");
-                }
                 if (replay.getAsBoolean()) {
                     return transientResult(ConfigurationApplyOutcome.TIMED_OUT, "Confirmation inputs pending; reconciliation continues");
                 }
@@ -260,7 +288,7 @@ public final class ConfigurationLoopState {
                     return transientResult(ConfigurationApplyOutcome.REJECTED, "CAN service is not running");
                 }
                 long start = System.nanoTime();
-                while (result.isEmpty() && !closed) {
+                while (result.isEmpty()) {
                     long remaining = budget - (System.nanoTime() - start);
                     if (remaining <= 0) {
                         return transientResult(ConfigurationApplyOutcome.TIMED_OUT, "Confirmation inputs pending; reconciliation continues");
@@ -272,7 +300,7 @@ public final class ConfigurationLoopState {
                         return transientResult(ConfigurationApplyOutcome.INTERRUPTED, "Confirmation input wait interrupted");
                     }
                 }
-                return result.orElseGet(() -> transientResult(ConfigurationApplyOutcome.CANCELLED, "Device or service closed"));
+                return result.get();
             }
         }
 

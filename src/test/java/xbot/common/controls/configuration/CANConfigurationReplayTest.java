@@ -23,6 +23,58 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CANConfigurationReplayTest {
     private static final String DEVICE_KEY = "AsyncCANRequestWorker/Devices/Drive";
 
+    @Test
+    void rejectedObservationCannotReplaceAPendingAcceptedRevision() {
+        var tracker = new ConfigurationRevisionTracker(() -> false, () -> true);
+        tracker.confirm(0);
+        var state = new ConfigurationLoopState(() -> false, () -> true);
+        state.inputs().ready = true;
+        state.inputs().synchronizedConfiguration = true;
+        state.inputs().confirmedRevision = 0;
+        state.publish();
+        tracker.changed();
+        var accepted = state.observe(tracker.observe(), true, true);
+        var rejected = state.observe(
+                ConfigurationRevisionTracker.completed(ConfigurationApplyOutcome.INVALID_REQUEST, "Rejected"), false, false);
+        state.captureOutcomes();
+        state.publish();
+        assertTrue(accepted.poll().isEmpty());
+        assertEquals(ConfigurationApplyOutcome.INVALID_REQUEST, rejected.poll().orElseThrow().outcome());
+        assertFalse(state.ready(), "A stale ready revision cannot satisfy the accepted disabling request");
+    }
+
+    @Test
+    void closureRetainsCancellationAndHistoricalCompletions() {
+        var tracker = new ConfigurationRevisionTracker(() -> false, () -> true);
+        tracker.confirm(0);
+        var state = new ConfigurationLoopState(() -> false, () -> true);
+        state.inputs().confirmedRevision = 0;
+        var completed = state.observe(tracker.observe(), false, true);
+        state.captureOutcomes();
+        state.publish();
+        final var historical = completed.poll().orElseThrow();
+        tracker.changed();
+        var pending = state.observe(tracker.observe(), true, true);
+        state.inputs().desiredRevision = 1;
+        state.captureOutcomes();
+        state.publish();
+        state.inputs().confirmedRevision = 99;
+        state.close();
+        var cancelled = pending.poll().orElseThrow();
+        assertEquals(ConfigurationApplyOutcome.CANCELLED, cancelled.outcome());
+        assertEquals(1, cancelled.requestedRevision());
+        assertEquals(0, cancelled.confirmedRevision(), "Shutdown cannot confirm a collector's unpublished partial input");
+        assertEquals(0, state.status().confirmedRevision());
+        assertSame(cancelled, pending.await(Duration.ZERO));
+        state.close();
+        assertSame(cancelled, pending.poll().orElseThrow());
+        assertSame(historical, completed.poll().orElseThrow());
+        var late = state.observe(unreadableHandle(), true, true);
+        assertEquals(ConfigurationApplyOutcome.CANCELLED, late.poll().orElseThrow().outcome());
+        state.publish();
+        assertSame(cancelled, pending.poll().orElseThrow());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = { false, true })
     void rejectedDisablingObservationPreservesReadiness(boolean replay) {
@@ -82,7 +134,7 @@ class CANConfigurationReplayTest {
 
             tracker.changed();
             ready[0] = false;
-            var request = state.observe(tracker.observe(), true);
+            var request = state.observe(tracker.observe(), true, true);
             final var pending = record(live);
             assertFalse(state.ready());
             tracker.invalidate();
@@ -113,7 +165,7 @@ class CANConfigurationReplayTest {
             });
             load(replay, recording.get(0));
             assertEquals(initiallyReady, state.ready());
-            var request = state.observe(unreadableHandle(), true);
+            var request = state.observe(unreadableHandle(), true, true);
             load(replay, recording.get(1));
             assertFalse(state.ready());
             load(replay, recording.get(2));
@@ -154,7 +206,7 @@ class CANConfigurationReplayTest {
             final Map<String, LogTable> initial = record(live);
             assertFalse(state.ready());
             tracker.changed();
-            var first = state.observe(tracker.observe(), true);
+            var first = state.observe(tracker.observe(), true, true);
             final Map<String, LogTable> pending = record(live);
             assertTrue(first.poll().isEmpty());
             tracker.confirm(tracker.revision());
@@ -164,7 +216,7 @@ class CANConfigurationReplayTest {
             assertTrue(first.poll().orElseThrow().isApplied());
             assertTrue(state.ready());
             tracker.changed();
-            var older = state.observe(tracker.observe(), false);
+            var older = state.observe(tracker.observe(), false, true);
             assertTrue(state.ready(), "Live tuning can continue control");
             tracker.invalidate();
             healthy[0] = false;
@@ -172,7 +224,7 @@ class CANConfigurationReplayTest {
             generation[0]++;
             assertTrue(state.ready(), "Background recovery is published at the next input boundary");
             tracker.changed();
-            var newer = state.observe(tracker.observe(), true);
+            var newer = state.observe(tracker.observe(), true, true);
             assertFalse(state.ready(), "The caller's disabling update must gate immediately");
             Map<String, LogTable> recovery = record(live);
             assertEquals(ConfigurationApplyOutcome.SUPERSEDED, older.poll().orElseThrow().outcome());
@@ -198,7 +250,7 @@ class CANConfigurationReplayTest {
                 });
                 load(replay, recording.get(0));
                 assertFalse(state.ready());
-                var first = state.observe(unreadableHandle(), true);
+                var first = state.observe(unreadableHandle(), true, true);
                 assertEquals(-1, first.requestedRevision());
                 load(replay, recording.get(1));
                 assertTrue(first.poll().isEmpty());
@@ -207,9 +259,9 @@ class CANConfigurationReplayTest {
                 assertTrue(first.poll().orElseThrow().isApplied());
                 assertEquals(1, first.requestedRevision());
                 assertTrue(state.ready());
-                var older = state.observe(unreadableHandle(), false);
+                var older = state.observe(unreadableHandle(), false, true);
                 assertTrue(state.ready());
-                var newer = state.observe(unreadableHandle(), true);
+                var newer = state.observe(unreadableHandle(), true, true);
                 assertFalse(state.ready());
                 load(replay, recording.get(3));
                 assertEquals(ConfigurationApplyOutcome.SUPERSEDED, older.poll().orElseThrow().outcome());
@@ -240,8 +292,8 @@ class CANConfigurationReplayTest {
                     ConfigurationApplyOutcome.REJECTED, ConfigurationApplyOutcome.CANCELLED };
             ConfigurationApplyHandle[] handles = new ConfigurationApplyHandle[outcomes.length];
             for (int i = 0; i < outcomes.length; i++) {
-                original.observe(ConfigurationRevisionTracker.completed(outcomes[i], "Recorded " + outcomes[i]), false);
-                handles[i] = replayed.observe(unreadableHandle(), false);
+                original.observe(ConfigurationRevisionTracker.completed(outcomes[i], "Recorded " + outcomes[i]), false, false);
+                handles[i] = replayed.observe(unreadableHandle(), false, false);
             }
             load(replay, record(live));
             for (int i = 0; i < outcomes.length; i++) {
@@ -259,7 +311,7 @@ class CANConfigurationReplayTest {
     void malformedReplayFrameGatesControlWithoutPartiallyCompletingHandles() {
         RobotAssertionManager.configure(new SilentRobotAssertionHandler());
         var state = new ConfigurationLoopState(() -> true, () -> false);
-        var handle = state.observe(unreadableHandle(), false);
+        var handle = state.observe(unreadableHandle(), false, true);
         var inputs = state.inputs();
         inputs.ready = true;
         inputs.synchronizedConfiguration = true;
@@ -285,7 +337,7 @@ class CANConfigurationReplayTest {
         state.publish();
         assertTrue(state.ready());
         tracker.changed();
-        var latest = state.observe(tracker.observe(), true);
+        var latest = state.observe(tracker.observe(), true, true);
         state.captureOutcomes();
         state.publish();
         assertFalse(state.ready());
@@ -305,8 +357,8 @@ class CANConfigurationReplayTest {
     void impossibleSuccessRejectsTheEntireFrameWithoutCompletingOtherHandles() {
         final String[] diagnostic = captureDiagnostics();
         var state = new ConfigurationLoopState(() -> true, () -> false);
-        var first = state.observe(unreadableHandle(), true);
-        var second = state.observe(unreadableHandle(), true);
+        var first = state.observe(unreadableHandle(), true, true);
+        var second = state.observe(unreadableHandle(), true, true);
         var inputs = state.inputs();
         inputs.desiredRevision = 5;
         inputs.confirmedRevision = 5;
@@ -375,7 +427,7 @@ class CANConfigurationReplayTest {
     void announcedRequestCannotChangeRevisionOnCompletion() {
         final String[] diagnostic = captureDiagnostics();
         var state = new ConfigurationLoopState(() -> true, () -> false);
-        var handle = state.observe(unreadableHandle(), true);
+        var handle = state.observe(unreadableHandle(), true, true);
         var inputs = state.inputs();
         inputs.desiredRevision = 5;
         inputs.requestIds = new long[] { 1 };
