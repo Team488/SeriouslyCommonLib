@@ -5,6 +5,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import org.wpilib.simulation.NotifierSim;
 
 import xbot.common.concurrent.BackgroundMaintenanceService;
 import xbot.common.concurrent.BackgroundService;
@@ -14,10 +18,44 @@ import xbot.common.injection.components.BaseComponent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BaseRobotBackgroundServiceLifecycleTest extends BaseCommonLibTest {
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void robotResourcesAreReleasedWhenBackgroundShutdownFails(boolean failDuringStop) {
+        var component = getInjectorComponent();
+        var failure = new IllegalStateException("Test background shutdown failure");
+        assertTrue(component.backgroundServiceRegistry().register("failing", new BackgroundService() {
+            @Override
+            public void start() {
+            }
+
+            @Override
+            public void requestStop() {
+                if (failDuringStop) {
+                    throw failure;
+                }
+            }
+
+            @Override
+            public void close() {
+                if (!failDuringStop) {
+                    throw failure;
+                }
+            }
+        }));
+        try (var robot = new TestRobot(component, false)) {
+            robot.robotInit();
+            int notifiersWithRobot = NotifierSim.getNumNotifiers();
+            var reported = assertThrows(RuntimeException.class, robot::close);
+            assertSame(failure, reported.getCause());
+            assertEquals(notifiersWithRobot - 1, NotifierSim.getNumNotifiers());
+        }
+    }
+
     @Test
     void servicesStartBeforeSubsystemInitializationAndCloseWithRobot() {
         var component = getInjectorComponent();

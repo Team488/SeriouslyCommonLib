@@ -85,6 +85,54 @@ class BackgroundMaintenanceServiceTest {
     }
 
     @Test
+    void latestSubmissionSupersedesAllMatchingRequestsInAFullQueue() {
+        Object owner = new Object();
+        Object otherOwner = new Object();
+        var savedVersion = new AtomicInteger();
+        var maintenanceAttempts = new AtomicInteger();
+        try (var service = new BackgroundMaintenanceService(List.of("settings"), 5, TIMEOUT, ignored -> {
+        }, true)) {
+            var maintenance = service.registerMaintenance("settings", owner, "save", () -> {
+                maintenanceAttempts.incrementAndGet();
+                return -1;
+            });
+            assertTrue(maintenance.isAccepted());
+            var first = service.submit("settings", owner, "save", Duration.ofDays(1), () -> {
+                savedVersion.set(1);
+                return 1;
+            });
+            var other = service.submit("settings", otherOwner, "save", () -> "other owner");
+            var second = service.submit("settings", owner, new String("save"), Duration.ofDays(1), () -> {
+                savedVersion.set(2);
+                return 2;
+            });
+            var differentKey = service.submit("settings", owner, "other", () -> "other key");
+            assertEquals(4, service.getMetrics("settings").depth);
+            assertEquals(BackgroundRequestOutcome.REJECTED,
+                    service.submit("settings", otherOwner, "full", () -> "extra").poll().orElseThrow().outcome());
+
+            var latest = service.submitLatest("settings", owner, "save", () -> {
+                savedVersion.set(3);
+                return "latest";
+            });
+
+            assertEquals(BackgroundRequestOutcome.SUPERSEDED, first.poll().orElseThrow().outcome());
+            assertEquals(BackgroundRequestOutcome.SUPERSEDED, second.poll().orElseThrow().outcome());
+            assertEquals(2, service.getMetrics("settings").superseded);
+            assertEquals(3, service.getMetrics("settings").depth);
+            var extra = service.submit("settings", new Object(), "extra", () -> "reclaimed capacity");
+            service.start();
+            assertEquals("latest", latest.await(TIMEOUT).value());
+            assertEquals("other owner", other.await(TIMEOUT).value());
+            assertEquals("other key", differentKey.await(TIMEOUT).value());
+            assertEquals("reclaimed capacity", extra.await(TIMEOUT).value());
+            assertEquals(3, savedVersion.get());
+            assertEquals(0, maintenanceAttempts.get());
+            assertFalse(maintenance.isClosed());
+        }
+    }
+
+    @Test
     void reusableMaintenanceRetainsWakeDuringExecutionAndClosesExactlyOnce() throws Exception {
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);

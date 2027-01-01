@@ -158,10 +158,13 @@ public abstract class BaseRobot extends LoggedRobot {
 
     @Override
     public void close() {
-        if (backgroundServices != null) {
-            backgroundServices.close();
+        try {
+            if (backgroundServices != null) {
+                backgroundServices.close();
+            }
+        } finally {
+            super.close();
         }
-        super.close();
     }
 
     protected String getEnableTypeString() {

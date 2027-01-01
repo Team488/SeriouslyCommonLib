@@ -211,7 +211,6 @@ public final class BackgroundMaintenanceService implements BackgroundService {
                     lane.releaseOwner(previous.ownerSlot);
                     lane.nodes[index] = null;
                     lane.superseded++;
-                    break;
                 }
             }
             if (slot < 0) {
