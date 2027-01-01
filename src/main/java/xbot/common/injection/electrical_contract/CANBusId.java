@@ -19,7 +19,7 @@ public record CANBusId(String id) {
     public static final CANBusId Canivore = new CANBusId("*");
 
     private static final Logger log = LogManager.getLogger(CANBusId.class);
-    private static final CANBus DefaultPhoenixSystemCore = CANBus.systemcore(CANPort.CAN_S0.value);
+    private static final CANBus DefaultPhoenixSystemCore = new CANBus(CANPort.CAN_S0);
     private static final CANBus DefaultPhoenixCanivore = new CANBus("*");
 
     /**
@@ -42,8 +42,7 @@ public record CANBusId(String id) {
         }
         Optional<CANPort> port = findNativePort();
         if (port.isPresent()) {
-            int value = port.get().value;
-            return value <= CANPort.CAN_S4.value ? CANBus.systemcore(value) : CANBus.motioncore(value - CANPort.CAN_D0.value);
+            return new CANBus(port.get());
         }
         log.error("Unknown CAN bus ID: {}. Falling back to SystemCore CAN_S0.", id);
         return DefaultPhoenixSystemCore;

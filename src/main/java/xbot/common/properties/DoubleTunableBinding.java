@@ -38,6 +38,7 @@ final class DoubleTunableBinding extends ManagedTunableBinding {
                 value = newValue;
                 persistence.setDouble(key(), newValue);
                 markChanged();
+                markLogPending();
                 onValueChanged.run();
             }
 
@@ -66,7 +67,7 @@ final class DoubleTunableBinding extends ManagedTunableBinding {
     }
 
     @Override
-    void refreshDataFrame() {
-        processInputs(inputs);
+    LoggableInputs logInputs() {
+        return inputs;
     }
 }

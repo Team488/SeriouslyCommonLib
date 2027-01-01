@@ -38,6 +38,7 @@ final class StringTunableBinding extends ManagedTunableBinding {
                 value = newValue;
                 persistence.setString(key(), newValue);
                 markChanged();
+                markLogPending();
                 onValueChanged.run();
             }
 
@@ -71,7 +72,7 @@ final class StringTunableBinding extends ManagedTunableBinding {
     }
 
     @Override
-    void refreshDataFrame() {
-        processInputs(inputs);
+    LoggableInputs logInputs() {
+        return inputs;
     }
 }

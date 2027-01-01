@@ -90,15 +90,15 @@ public abstract class XGyro implements DataFrameRefreshable, AutoCloseable {
     }
 
     public LinearAcceleration getAccelerationX() {
-        return io.acceleration[0];
+        return io.accelerationX;
     }
 
     public LinearAcceleration getAccelerationY() {
-        return io.acceleration[1];
+        return io.accelerationY;
     }
 
     public LinearAcceleration getAccelerationZ() {
-        return io.acceleration[2];
+        return io.accelerationZ;
     }
 
     public LinearAcceleration getAcceleration() {

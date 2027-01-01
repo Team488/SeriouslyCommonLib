@@ -8,6 +8,7 @@ import xbot.common.injection.BaseCommonLibTest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.wpilib.units.Units.Volts;
 
 public class XAnalogInputTest extends BaseCommonLibTest {
 
@@ -27,19 +28,19 @@ public class XAnalogInputTest extends BaseCommonLibTest {
         input.setVoltage(3.0);
         input.refreshDataFrame();
 
-        assertEquals(2.0, input.getAverageVoltage(), 0.001);
+        assertEquals(2.0, input.getAverageVoltage().in(Volts), 0.001);
         input.setVoltage(9.0);
-        assertEquals(2.0, input.getAverageVoltage(), 0.001);
-        assertEquals(2.0, input.getAverageVoltage(), 0.001);
-        assertEquals(9.0, input.getVoltage(), 0.001);
+        assertEquals(2.0, input.getAverageVoltage().in(Volts), 0.001);
+        assertEquals(2.0, input.getAverageVoltage().in(Volts), 0.001);
+        assertEquals(9.0, input.getVoltage().in(Volts), 0.001);
 
         input.refreshDataFrame();
-        assertEquals(13.0 / 3.0, input.getAverageVoltage(), 0.001);
+        assertEquals(13.0 / 3.0, input.getAverageVoltage().in(Volts), 0.001);
         input.setVoltage(5.0);
         input.refreshDataFrame();
         input.setVoltage(7.0);
         input.refreshDataFrame();
-        assertEquals(6.0, input.getAverageVoltage(), 0.001);
+        assertEquals(6.0, input.getAverageVoltage().in(Volts), 0.001);
     }
 
     @Test

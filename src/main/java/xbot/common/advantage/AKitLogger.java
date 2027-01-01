@@ -1,5 +1,7 @@
 package xbot.common.advantage;
 
+import java.util.concurrent.ConcurrentHashMap;
+
 import org.littletonrobotics.junction.Logger;
 import us.hebi.quickbuf.ProtoMessage;
 
@@ -23,9 +25,10 @@ public class AKitLogger {
         DEBUG, INFO
     }
 
+    private static final int MAX_CACHED_KEYS = 128;
     private static LogLevel globalLogLevel = LogLevel.INFO;
 
-    private String prefix = "";
+    private volatile LogKeyPrefix logKeyPrefix;
     private LogLevel logLevel = globalLogLevel;
 
     /**
@@ -40,7 +43,7 @@ public class AKitLogger {
     }
 
     public AKitLogger(String prefix) {
-        this.prefix = prefix;
+        this.logKeyPrefix = new LogKeyPrefix(String.valueOf(prefix));
     }
 
     public AKitLogger(TunablePrefixProvider parent) {
@@ -96,123 +99,130 @@ public class AKitLogger {
      *            logging prefix, should end with a "/"
      */
     public void setPrefix(String prefix) {
-        this.prefix = prefix;
+        String newPrefix = String.valueOf(prefix);
+        if (!logKeyPrefix.prefix.equals(newPrefix)) {
+            logKeyPrefix = new LogKeyPrefix(newPrefix);
+        }
     }
 
     protected boolean shouldSkipLogging() {
         return this.logLevel == LogLevel.DEBUG && globalLogLevel == LogLevel.INFO;
     }
 
+    String resolveKey(String key) {
+        return logKeyPrefix.resolve(String.valueOf(key));
+    }
+
     public void record(String key, byte[] value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, boolean value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, int value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, long value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, float value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, double value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, String value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public <E extends Enum<E>> void record(String key, E value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public <U extends Unit> void record(String key, Measure<U> value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutputMeasure(this.prefix + key, value);
+        Logger.recordOutputMeasure(resolveKey(key), value);
     }
 
     public void record(String key, boolean[] value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, int[] value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, long[] value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, float[] value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, double[] value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public void record(String key, String[] value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     public <T> void record(String key, Struct<T> struct, T value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, struct, value);
+        Logger.recordOutput(resolveKey(key), struct, value);
     }
 
     @SuppressWarnings("unchecked")
@@ -220,7 +230,7 @@ public class AKitLogger {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, struct, value);
+        Logger.recordOutput(resolveKey(key), struct, value);
     }
 
     // CHECKSTYLE:OFF
@@ -228,14 +238,14 @@ public class AKitLogger {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, proto, value);
+        Logger.recordOutput(resolveKey(key), proto, value);
     }
 
     public <T extends StructSerializable> void recordOutput(String key, T[][] value) {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
 
     @SuppressWarnings("unchecked")
@@ -243,7 +253,7 @@ public class AKitLogger {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
     }
     // CHECKSTYLE:ON
 
@@ -251,7 +261,35 @@ public class AKitLogger {
         if (this.shouldSkipLogging()) {
             return;
         }
-        Logger.recordOutput(this.prefix + key, value);
+        Logger.recordOutput(resolveKey(key), value);
+    }
+
+    private static final class LogKeyPrefix {
+        private final String prefix;
+        private final ConcurrentHashMap<String, String> keys = new ConcurrentHashMap<>();
+
+        private LogKeyPrefix(String prefix) {
+            this.prefix = prefix;
+        }
+
+        private String resolve(String key) {
+            if (prefix.isEmpty()) {
+                return key;
+            }
+            String cached = keys.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            // Keep cache hits lock-free and bound retention when callers generate dynamic keys.
+            if (keys.size() < MAX_CACHED_KEYS) {
+                synchronized (keys) {
+                    if (keys.size() < MAX_CACHED_KEYS) {
+                        return keys.computeIfAbsent(key, prefix::concat);
+                    }
+                }
+            }
+            return prefix.concat(key);
+        }
     }
 
 }

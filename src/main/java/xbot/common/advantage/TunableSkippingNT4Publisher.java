@@ -1,5 +1,6 @@
 package xbot.common.advantage;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import org.littletonrobotics.junction.LogDataReceiver;
@@ -28,6 +29,8 @@ public class TunableSkippingNT4Publisher implements LogDataReceiver {
     static final String DENY_PREFIX = "/" + TunableManager.AKIT_LOG_NAMESPACE;
 
     private final LogDataReceiver wrapped;
+    // Bounded by the keys AdvantageKit already retains in its log table.
+    private final Map<String, String> relativeKeys = new HashMap<>();
 
     public TunableSkippingNT4Publisher() {
         this(new NT4Publisher());
@@ -50,17 +53,24 @@ public class TunableSkippingNT4Publisher implements LogDataReceiver {
 
     @Override
     public void putTable(LogTable table) throws InterruptedException {
-        LogTable filtered = new LogTable(table.getTimestamp());
+        LogTable filtered = new LogTable(table.getTimestampNanos());
         for (Map.Entry<String, LogValue> entry : table.getAll(false).entrySet()) {
             String key = entry.getKey();
             if (key.startsWith(DENY_PREFIX)) {
                 continue;
             }
-            // LogTable.put prepends the root prefix "/" automatically, so strip the
-            // leading slash we got from getAll() to avoid producing "//Foo".
-            String relativeKey = key.startsWith("/") ? key.substring(1) : key;
-            filtered.put(relativeKey, entry.getValue());
+            filtered.put(relativeKey(key), entry.getValue());
         }
         wrapped.putTable(filtered);
+    }
+
+    String relativeKey(String key) {
+        return relativeKeys.computeIfAbsent(key, TunableSkippingNT4Publisher::stripLeadingSlash);
+    }
+
+    // LogTable.put prepends the root prefix "/" automatically, so strip the
+    // leading slash we got from getAll() to avoid producing "//Foo".
+    private static String stripLeadingSlash(String key) {
+        return key.startsWith("/") ? key.substring(1) : key;
     }
 }

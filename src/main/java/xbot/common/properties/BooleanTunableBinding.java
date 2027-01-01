@@ -38,6 +38,7 @@ final class BooleanTunableBinding extends ManagedTunableBinding {
                 value = newValue;
                 persistence.setBoolean(key(), newValue);
                 markChanged();
+                markLogPending();
                 onValueChanged.run();
             }
 
@@ -66,7 +67,7 @@ final class BooleanTunableBinding extends ManagedTunableBinding {
     }
 
     @Override
-    void refreshDataFrame() {
-        processInputs(inputs);
+    LoggableInputs logInputs() {
+        return inputs;
     }
 }

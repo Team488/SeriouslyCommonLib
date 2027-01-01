@@ -20,6 +20,7 @@ public abstract class XCANCoder extends XAbsoluteEncoder {
 
     XCANCoderInputsAutoLogged inputs;
 
+    private final String akitName;
     private final Alert unhealthyAlert;
 
     public interface XCANCoderFactory extends XAbsoluteEncoderFactory {
@@ -29,6 +30,7 @@ public abstract class XCANCoder extends XAbsoluteEncoder {
     public XCANCoder(DeviceInfo info, DataFrameRegistry dataFrameRegistry) {
         super(info, dataFrameRegistry);
         inputs = new XCANCoderInputsAutoLogged();
+        this.akitName = info.name() + "/CANCoder";
         String alertId = getClass().getName() + "-" + NEXT_ALERT_ID.getAndIncrement();
         unhealthyAlert = new Alert(AlertGroups.DEVICE_HEALTH, alertId, "CANCoder " + info.channel() + " on CAN bus " + info.canBusId() + " is unhealthy",
                 Alert.Level.HIGH);
@@ -62,7 +64,7 @@ public abstract class XCANCoder extends XAbsoluteEncoder {
     public void refreshDataFrame() {
         super.refreshDataFrame();
         updateInputs(inputs);
-        Logger.processInputs(info.name() + "/CANCoder", inputs);
+        Logger.processInputs(akitName, inputs);
 
         unhealthyAlert.set(getHealth() == DeviceHealth.Unhealthy);
     }

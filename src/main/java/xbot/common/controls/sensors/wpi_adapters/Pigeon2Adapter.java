@@ -73,7 +73,9 @@ public class Pigeon2Adapter extends XGyro {
         inputs.pitch = pitchSignal.getValue();
         inputs.roll = rollSignal.getValue();
         inputs.yawAngularVelocity = yawAngularVelocitySignal.getValue();
-        inputs.acceleration = new LinearAcceleration[] { accelerationXSignal.getValue(), accelerationYSignal.getValue(), accelerationZSignal.getValue() };
+        inputs.accelerationX = accelerationXSignal.getValue();
+        inputs.accelerationY = accelerationYSignal.getValue();
+        inputs.accelerationZ = accelerationZSignal.getValue();
         inputs.isConnected = pigeon.isConnected();
     }
 }

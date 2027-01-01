@@ -4,7 +4,6 @@ import java.io.File;
 
 import org.apache.logging.log4j.LogManager;
 import org.littletonrobotics.junction.LogFileUtil;
-import org.littletonrobotics.junction.LoggedPowerDistribution;
 import org.littletonrobotics.junction.LoggedRobot;
 import org.littletonrobotics.junction.Logger;
 import org.littletonrobotics.junction.wpilog.WPILOGReader;
@@ -33,6 +32,9 @@ import xbot.common.subsystems.autonomous.AutonomousCommandSelector;
  * CommonLib functionality.
  */
 public abstract class BaseRobot extends LoggedRobot {
+
+    // REV PDHs ship with CAN ID 1. The HAL rejects PowerDistribution.DEFAULT_MODULE (-1) when the type is REV.
+    private static final int REV_PDH_CAN_ID = 1;
 
     org.apache.logging.log4j.Logger log;
 
@@ -114,7 +116,8 @@ public abstract class BaseRobot extends LoggedRobot {
                 }
 
                 // Log power distribution data from the configured module
-                LoggedPowerDistribution.getInstance(CANPort.CAN_S0.value, PowerDistribution.DEFAULT_MODULE, PowerDistribution.ModuleType.REV);
+                Logger.enablePowerDistributionLogging(
+                        new PowerDistribution(CANPort.CAN_S0, REV_PDH_CAN_ID, PowerDistribution.ModuleType.REV));
             } else {
                 setUseTiming(false); // Run as fast as possible
                 String logPath = LogFileUtil.findReplayLog(); // Pull the replay log from AdvantageScope (or prompt the user)
@@ -184,7 +187,7 @@ public abstract class BaseRobot extends LoggedRobot {
     }
 
     @Override
-    public void disabledInit() {
+    public void disabledStart() {
         updateLoggingContext();
         tunableManager.refreshDataFrame();
         log.info("Disabled init (" + getMatchContextString() + ")");
@@ -203,7 +206,8 @@ public abstract class BaseRobot extends LoggedRobot {
                 + "Battery voltage: " + RobotController.getBatteryVoltage();
     }
 
-    public void autonomousInit() {
+    @Override
+    public void autonomousStart() {
         updateLoggingContext();
         log.info("Autonomous init (" + getMatchContextString() + ")");
         this.autonomousCommand = this.autonomousCommandSelector.getCurrentAutonomousCommand();
@@ -222,7 +226,8 @@ public abstract class BaseRobot extends LoggedRobot {
         this.sharedPeriodic();
     }
 
-    public void teleopInit() {
+    @Override
+    public void teleopStart() {
         updateLoggingContext();
         log.info("Teleop init (" + getMatchContextString() + ")");
         if (this.autonomousCommand != null) {
@@ -239,9 +244,10 @@ public abstract class BaseRobot extends LoggedRobot {
     }
 
     /**
-     * This function is called periodically during test mode
+     * This function is called periodically during utility mode
      */
-    public void testPeriodic() {
+    @Override
+    public void utilityPeriodic() {
     }
 
     double outsidePeriodicStart = 0;
