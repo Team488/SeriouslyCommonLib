@@ -1,12 +1,11 @@
 package xbot.common.controls.actuators.mock_adapters;
 
-import org.wpilib.units.AngularAccelerationUnit;
+import java.util.HashMap;
+import java.util.Map;
+
 import org.wpilib.units.measure.Angle;
-import org.wpilib.units.measure.AngularAcceleration;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.Current;
-import org.wpilib.units.measure.Frequency;
-import org.wpilib.units.measure.Time;
 import org.wpilib.units.measure.Velocity;
 import org.wpilib.units.measure.Voltage;
 
@@ -15,8 +14,16 @@ import dagger.assisted.AssistedFactory;
 import dagger.assisted.AssistedInject;
 
 import xbot.common.command.DataFrameRegistry;
-import xbot.common.controls.actuators.XCANMotorController;
+import xbot.common.controls.actuators.ManagedCANMotorController;
+import xbot.common.controls.actuators.MotorConfigurationUpdate;
 import xbot.common.controls.actuators.XCANMotorControllerPIDProperties;
+import xbot.common.controls.configuration.AsyncCANRequestService;
+import xbot.common.controls.configuration.CANConfigurationInputs;
+import xbot.common.controls.configuration.CANDeviceConfigurationStatus;
+import xbot.common.controls.configuration.ConfigurationApplyHandle;
+import xbot.common.controls.configuration.ConfigurationApplyOutcome;
+import xbot.common.controls.configuration.ConfigurationApplyPolicy;
+import xbot.common.controls.configuration.ConfigurationRevisionTracker;
 import xbot.common.controls.io_inputs.XCANMotorControllerInputs;
 import xbot.common.injection.DevicePolice;
 import xbot.common.injection.electrical_contract.CANMotorControllerInfo;
@@ -34,7 +41,7 @@ import static org.wpilib.units.Units.Volts;
  * Mock XCANMotorController for simulation. - Power and voltage is grouped. - The user is responsible for updating its
  * position and velocity.
  */
-public class MockCANMotorController extends XCANMotorController {
+public class MockCANMotorController extends ManagedCANMotorController {
     public enum ControlMode {
         DutyCycle, Position, Velocity
     }
@@ -56,6 +63,21 @@ public class MockCANMotorController extends XCANMotorController {
     public double maxPower;
     public double minPower;
 
+    private final ConfigurationRevisionTracker configuration = new ConfigurationRevisionTracker(AsyncCANRequestService::isWorkerThread, () -> true);
+    private final Map<Integer, XCANMotorControllerPIDProperties> desiredPidSlots = new HashMap<>();
+    private MotorConfigurationUpdate.OutputSnapshot desiredOutputConfiguration;
+    private MotorConfigurationUpdate.Range desiredVoltageRange;
+    private MotorConfigurationUpdate.RampRates desiredOpenLoopRampRates;
+    private MotorConfigurationUpdate.RampRates desiredClosedLoopRampRates;
+    private Double desiredProfileAcceleration;
+    private Double desiredProfileJerk;
+    private Double desiredProfileMaxVelocity;
+    private Double desiredUpdateFrequency;
+    private boolean online = true;
+    private boolean automaticConfigurationApply = true;
+    private boolean disablingBarrier;
+    private long connectionGeneration;
+
     @AssistedFactory
     public abstract static class MockCANMotorControllerFactory implements XCANMotorControllerFactory {
         public abstract MockCANMotorController create(@Assisted("info") CANMotorControllerInfo info, @Assisted("owningSystemPrefix") String owningSystemPrefix,
@@ -66,58 +88,27 @@ public class MockCANMotorController extends XCANMotorController {
     public MockCANMotorController(@Assisted("info") CANMotorControllerInfo info, @Assisted("owningSystemPrefix") String owningSystemPrefix,
             TunableFactory tunableFactory, DevicePolice police, @Assisted("pidTunablePrefix") String pidTunablePrefix,
             @Assisted("defaultPIDProperties") XCANMotorControllerPIDProperties defaultPIDProperties, DataFrameRegistry dataFrameRegistry,
-            PowerDistributionProperties pdProperties) {
-        super(info, owningSystemPrefix, tunableFactory, police, pidTunablePrefix, defaultPIDProperties, dataFrameRegistry, pdProperties);
-    }
-
-    @Override
-    public void setConfiguration(CANMotorControllerOutputConfig outputConfig) {
-
-    }
-
-    @Override
-    public void setOpenLoopRampRates(Time dutyCyclePeriod, Time voltagePeriod) {
-
-    }
-
-    @Override
-    public void setClosedLoopRampRates(Time dutyCyclePeriod, Time voltagePeriod) {
-
-    }
-
-    @Override
-    public void setTrapezoidalProfileAcceleration(AngularAcceleration acceleration) {
-
-    }
-
-    @Override
-    public void setTrapezoidalProfileJerk(Velocity<AngularAccelerationUnit> jerk) {
-
-    }
-
-    @Override
-    public void setTrapezoidalProfileMaxVelocity(AngularVelocity velocity) {
-
-    }
-
-    @Override
-    public void setPidDirectly(XCANMotorControllerPIDProperties pidProperties, int slot) {
-        this.p = pidProperties.p();
-        this.i = pidProperties.i();
-        this.d = pidProperties.d();
-        this.s = pidProperties.staticFeedForward();
-        this.f = pidProperties.velocityFeedForward();
-        this.g = pidProperties.gravityFeedForward();
+            PowerDistributionProperties pdProperties, AsyncCANRequestService requests) {
+        super(info, owningSystemPrefix, tunableFactory, police, pidTunablePrefix, defaultPIDProperties, dataFrameRegistry,
+                pdProperties, requests, requests.isReplay() || requests.isStarted());
+        setConfiguration(info.outputConfig());
+        captureInitialConfiguration(true);
+        motorSupport.registerInputs(akitName, this::captureConfigurationInputs);
     }
 
     @Override
     public DeviceHealth getHealth() {
-        return DeviceHealth.Healthy;
+        boolean healthy = loopManaged ? motorSupport.healthy() : online;
+        return healthy ? DeviceHealth.Healthy : DeviceHealth.Unhealthy;
     }
 
     @Override
     public void setPower(double power) {
         if (!isValidPowerRequest(power)) {
+            return;
+        }
+        if (!isReadyForControl()) {
+            neutralize();
             return;
         }
         controlMode = ControlMode.DutyCycle;
@@ -139,23 +130,26 @@ public class MockCANMotorController extends XCANMotorController {
         return this.power;
     }
 
-    @Override
-    public void setPowerRange(double minPower, double maxPower) {
-        this.minPower = minPower;
-        this.maxPower = maxPower;
-    }
-
     public Angle getRawPosition_internal() {
         return this.position;
     }
 
     @Override
     public void setRawPosition(Angle position) {
-        this.position = position;
+        if (isReadyForControl()) {
+            this.position = position;
+        }
     }
 
     @Override
     public void setRawPositionTarget(Angle rawPosition, MotorPidMode mode, int slot) {
+        if (!isValidTarget(rawPosition, mode, slot, 0)) {
+            return;
+        }
+        if (!isReadyForControl()) {
+            neutralize();
+            return;
+        }
         controlMode = ControlMode.Position;
         this.targetPosition = rawPosition;
     }
@@ -182,13 +176,22 @@ public class MockCANMotorController extends XCANMotorController {
 
     @Override
     public void setRawVelocityTarget(AngularVelocity rawVelocity, MotorPidMode mode, int slot) {
+        if (!isValidTarget(rawVelocity, mode, slot, 0)) {
+            return;
+        }
+        if (!isReadyForControl()) {
+            neutralize();
+            return;
+        }
         controlMode = ControlMode.Velocity;
         this.targetVelocity = rawVelocity;
     }
 
     @Override
     public void setRawVelocityTargetWithFeedForward(AngularVelocity rawVelocity, MotorPidMode mode, double feedForward, int slot) {
-        setRawVelocityTarget(rawVelocity, mode, slot);
+        if (isValidTarget(rawVelocity, mode, slot, feedForward)) {
+            setRawVelocityTarget(rawVelocity, mode, slot);
+        }
     }
 
     public AngularVelocity getRawTargetVelocity() {
@@ -200,18 +203,19 @@ public class MockCANMotorController extends XCANMotorController {
         if (!isValidVoltageRequest(voltage)) {
             return;
         }
+        if (!isReadyForControl()) {
+            neutralize();
+            return;
+        }
         this.voltage = voltage;
         this.power = Math.clamp(voltage.in(Volts) / 12.0, -1.0, 1.0);
         this.current = Amps.of(voltage.in(Volts) / 12.0);
     }
 
     @Override
-    public void setVoltageRange(Voltage minVoltage, Voltage maxVoltage) {
-    }
-
-    @Override
     public boolean isInverted() {
-        return false;
+        return desiredOutputConfiguration != null
+                && desiredOutputConfiguration.inversionType() == CANMotorControllerOutputConfig.InversionType.Inverted;
     }
 
     public ControlMode getControlMode() {
@@ -219,8 +223,218 @@ public class MockCANMotorController extends XCANMotorController {
     }
 
     @Override
-    public void setPositionAndVelocityUpdateFrequency(Frequency frequency) {
-        // Do nothing
+    public ConfigurationApplyHandle updateConfiguration(MotorConfigurationUpdate update, ConfigurationApplyPolicy policy) {
+        String error = configurationValidationError(update, policy);
+        if (error != null) {
+            return motorSupport.reject(error, ConfigurationApplyOutcome.INVALID_REQUEST);
+        }
+        policy = motorSupport.effectivePolicy(policy);
+        boolean changed = differs(update.outputConfig(), desiredOutputConfiguration);
+        changed |= update.powerRange() != null && (Double.compare(update.powerRange().min(), minPower) != 0
+                || Double.compare(update.powerRange().max(), maxPower) != 0);
+        changed |= differs(update.voltageRange(), desiredVoltageRange);
+        changed |= differs(update.openLoopRampRates(), desiredOpenLoopRampRates);
+        changed |= differs(update.closedLoopRampRates(), desiredClosedLoopRampRates);
+        changed |= differs(update.trapezoidalProfileAcceleration(), desiredProfileAcceleration);
+        changed |= differs(update.trapezoidalProfileJerk(), desiredProfileJerk);
+        changed |= differs(update.trapezoidalProfileMaxVelocity(), desiredProfileMaxVelocity);
+        changed |= differs(update.positionAndVelocityUpdateFrequency(), desiredUpdateFrequency);
+        for (var entry : update.pidSlots().entrySet()) {
+            changed |= !entry.getValue().equals(desiredPidSlots.get(entry.getKey()));
+        }
+        if (policy == ConfigurationApplyPolicy.DISABLE_UNTIL_CONFIRMED) {
+            disablingBarrier = true;
+            neutralize();
+            if (!changed) {
+                configuration.invalidate();
+            }
+        }
+        if (changed) {
+            if (update.outputConfig() != null) {
+                desiredOutputConfiguration = update.outputConfig();
+            }
+            if (update.powerRange() != null) {
+                minPower = update.powerRange().min();
+                maxPower = update.powerRange().max();
+            }
+            if (update.voltageRange() != null) {
+                desiredVoltageRange = update.voltageRange();
+            }
+            if (update.openLoopRampRates() != null) {
+                desiredOpenLoopRampRates = update.openLoopRampRates();
+            }
+            if (update.closedLoopRampRates() != null) {
+                desiredClosedLoopRampRates = update.closedLoopRampRates();
+            }
+            if (update.trapezoidalProfileAcceleration() != null) {
+                desiredProfileAcceleration = update.trapezoidalProfileAcceleration();
+            }
+            if (update.trapezoidalProfileJerk() != null) {
+                desiredProfileJerk = update.trapezoidalProfileJerk();
+            }
+            if (update.trapezoidalProfileMaxVelocity() != null) {
+                desiredProfileMaxVelocity = update.trapezoidalProfileMaxVelocity();
+            }
+            if (update.positionAndVelocityUpdateFrequency() != null) {
+                desiredUpdateFrequency = update.positionAndVelocityUpdateFrequency();
+            }
+            for (var entry : update.pidSlots().entrySet()) {
+                var pid = entry.getValue();
+                desiredPidSlots.put(entry.getKey(), pid);
+                p = pid.p();
+                i = pid.i();
+                d = pid.d();
+                s = pid.staticFeedForward();
+                f = pid.velocityFeedForward();
+                g = pid.gravityFeedForward();
+            }
+            configuration.changed();
+        }
+        return observeResult(requestApplyRaw(ConfigurationApplyPolicy.CONTINUE_CONTROL),
+                policy == ConfigurationApplyPolicy.DISABLE_UNTIL_CONFIRMED);
+    }
+
+    private static boolean differs(Object requested, Object existing) {
+        return requested != null && !requested.equals(existing);
+    }
+
+    @Override
+    public ConfigurationApplyHandle requestApply(ConfigurationApplyPolicy policy) {
+        if (policy == null) {
+            String error = "Configuration apply policy is required";
+            return motorSupport.reject(error, ConfigurationApplyOutcome.INVALID_REQUEST);
+        }
+        policy = motorSupport.effectivePolicy(policy);
+        return observeResult(requestApplyRaw(policy), policy == ConfigurationApplyPolicy.DISABLE_UNTIL_CONFIRMED);
+    }
+
+    private ConfigurationApplyHandle observeResult(ConfigurationApplyHandle result, boolean disablesControl) {
+        return motorSupport.observe(result, disablesControl);
+    }
+
+    private ConfigurationApplyHandle requestApplyRaw(ConfigurationApplyPolicy policy) {
+        if (policy == ConfigurationApplyPolicy.DISABLE_UNTIL_CONFIRMED) {
+            configuration.invalidate();
+            disablingBarrier = true;
+            neutralize();
+        }
+        if (automaticConfigurationApply || rawSynchronized()) {
+            completeConfigurationApply();
+        }
+        return configuration.observe();
+    }
+
+    /** Disable automatic confirmation to test pending requests; advance explicitly with completeConfigurationApply(). */
+    public void setAutomaticConfigurationApply(boolean enabled) {
+        automaticConfigurationApply = enabled;
+    }
+
+    public void completeConfigurationApply() {
+        if (online && !replay) {
+            configuration.confirm(configuration.revision());
+            disablingBarrier = false;
+        }
+    }
+
+    /** A reconnect preserves desired settings but requires confirmation in the new connection generation. */
+    public void setOnline(boolean online) {
+        if (this.online != online) {
+            this.online = online;
+            connectionGeneration++;
+            invalidateConfiguration();
+            if (online && automaticConfigurationApply) {
+                completeConfigurationApply();
+            }
+        }
+    }
+
+    @Override
+    public void invalidateConfiguration() {
+        motorSupport.disableControl();
+        configuration.invalidate();
+        if (loopManaged) {
+            motorSupport.observe(configuration.observe(), true);
+        }
+        disablingBarrier = true;
+        neutralize();
+    }
+
+    @Override
+    public boolean isConfigurationSynchronized() {
+        return loopManaged ? motorSupport.synchronizedConfiguration() : rawSynchronized();
+    }
+
+    private boolean rawSynchronized() {
+        return online && configuration.revision() == configuration.confirmedRevision();
+    }
+
+    @Override
+    public boolean isReadyForControl() {
+        return loopManaged ? motorSupport.ready() : online && !disablingBarrier;
+    }
+
+    @Override
+    public CANDeviceConfigurationStatus getConfigurationStatus() {
+        if (loopManaged) {
+            return motorSupport.status();
+        }
+        return new CANDeviceConfigurationStatus(true, configuration.revision(), configuration.confirmedRevision(), connectionGeneration,
+                isConfigurationSynchronized(),
+                !online ? "Mock motor offline" : isConfigurationSynchronized() ? "Configuration confirmed" : "Confirmation pending");
+    }
+
+    private void captureConfigurationInputs(CANConfigurationInputs target) {
+        target.supported = true;
+        target.healthy = online;
+        target.ready = online && !disablingBarrier;
+        target.synchronizedConfiguration = rawSynchronized();
+        target.desiredRevision = configuration.revision();
+        target.confirmedRevision = configuration.confirmedRevision();
+        target.connectionGeneration = connectionGeneration;
+        target.detail = !online ? "Mock motor offline" : rawSynchronized() ? "Configuration confirmed" : "Confirmation pending";
+    }
+
+    public MotorConfigurationUpdate.OutputSnapshot getDesiredOutputConfiguration() {
+        return desiredOutputConfiguration;
+    }
+
+    public XCANMotorControllerPIDProperties getDesiredPidProperties(int slot) {
+        return desiredPidSlots.get(slot);
+    }
+
+    public MotorConfigurationUpdate.Range getDesiredVoltageRange() {
+        return desiredVoltageRange;
+    }
+
+    public MotorConfigurationUpdate.RampRates getDesiredOpenLoopRampRates() {
+        return desiredOpenLoopRampRates;
+    }
+
+    public MotorConfigurationUpdate.RampRates getDesiredClosedLoopRampRates() {
+        return desiredClosedLoopRampRates;
+    }
+
+    public Double getDesiredProfileAcceleration() {
+        return desiredProfileAcceleration;
+    }
+
+    public Double getDesiredProfileJerk() {
+        return desiredProfileJerk;
+    }
+
+    public Double getDesiredProfileMaxVelocity() {
+        return desiredProfileMaxVelocity;
+    }
+
+    public Double getDesiredUpdateFrequency() {
+        return desiredUpdateFrequency;
+    }
+
+    private void neutralize() {
+        controlMode = ControlMode.DutyCycle;
+        power = 0;
+        voltage = Volts.zero();
+        current = Amps.zero();
     }
 
     @Override

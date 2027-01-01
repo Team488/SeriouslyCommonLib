@@ -222,5 +222,6 @@ worker priority.
 
 These metrics describe the live workers, not device confirmation. They are
 recorded only on the robot thread and are not emitted during replay.
-Motor desired-state policies, vendor reconciliation, and permission to send
-motion commands belong to later layers, not this service.
+Motor desired-state policies and permission to send motion commands belong to
+motor adapters, not this service. See [managed motors](managed-motors.md) for the
+shared API and test mock. Vendor-specific reconciliation remains a separate layer.

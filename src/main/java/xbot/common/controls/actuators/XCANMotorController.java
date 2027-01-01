@@ -1,5 +1,6 @@
 package xbot.common.controls.actuators;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -29,6 +30,13 @@ import org.wpilib.util.Alert;
 
 import xbot.common.advantage.DataFrameRefreshable;
 import xbot.common.command.DataFrameRegistry;
+import xbot.common.controls.configuration.CANConfigurationLifecycle;
+import xbot.common.controls.configuration.CANDeviceConfigurationStatus;
+import xbot.common.controls.configuration.ConfigurationApplyHandle;
+import xbot.common.controls.configuration.ConfigurationApplyOutcome;
+import xbot.common.controls.configuration.ConfigurationApplyPolicy;
+import xbot.common.controls.configuration.ConfigurationApplyResult;
+import xbot.common.controls.configuration.ConfigurationRevisionTracker;
 import xbot.common.controls.io_inputs.XCANMotorControllerInputs;
 import xbot.common.controls.io_inputs.XCANMotorControllerInputsAutoLogged;
 import xbot.common.injection.DeviceAddress;
@@ -37,6 +45,7 @@ import xbot.common.injection.electrical_contract.CANBusId;
 import xbot.common.injection.electrical_contract.CANMotorControllerInfo;
 import xbot.common.injection.electrical_contract.CANMotorControllerOutputConfig;
 import xbot.common.logging.AlertGroups;
+import xbot.common.logging.assertion.RobotAssertionManager;
 import xbot.common.properties.PowerDistributionProperties;
 import xbot.common.properties.TunableFactory;
 import xbot.common.resiliency.DeviceHealth;
@@ -46,7 +55,7 @@ import static org.wpilib.units.Units.Rotations;
 import static org.wpilib.units.Units.Second;
 import static org.wpilib.units.Units.Volts;
 
-public abstract class XCANMotorController implements DataFrameRefreshable {
+public abstract class XCANMotorController implements DataFrameRefreshable, CANConfigurationLifecycle {
 
     /**
      * The PID mode to use when setting a target position or velocity.
@@ -183,6 +192,81 @@ public abstract class XCANMotorController implements DataFrameRefreshable {
     public abstract void setConfiguration(CANMotorControllerOutputConfig outputConfig);
 
     /**
+     * Managed updates require explicit adapter support. Never emulate an atomic update with sequential legacy setters.
+     */
+    public ConfigurationApplyHandle updateConfiguration(MotorConfigurationUpdate update, ConfigurationApplyPolicy policy) {
+        String error = update == null ? "Motor configuration update is required"
+                : !update.isValid() ? update.validationError() : policy == null ? "Configuration apply policy is required" : null;
+        if (error != null) {
+            RobotAssertionManager.fail(error);
+            return ConfigurationRevisionTracker.completed(ConfigurationApplyOutcome.INVALID_REQUEST, error);
+        }
+        return ConfigurationApplyHandle.unsupported("Managed motor configuration is not supported by this adapter");
+    }
+
+    @Override
+    public ConfigurationApplyHandle requestApply() {
+        return requestApply(ConfigurationApplyPolicy.CONTINUE_CONTROL);
+    }
+
+    public ConfigurationApplyHandle requestApply(ConfigurationApplyPolicy policy) {
+        return ConfigurationApplyHandle.unsupported("Managed motor configuration is not supported by this adapter");
+    }
+
+    @Override
+    public ConfigurationApplyResult applyAndWait(Duration timeout) {
+        return applyAndWait(timeout, ConfigurationApplyPolicy.CONTINUE_CONTROL);
+    }
+
+    public ConfigurationApplyResult applyAndWait(Duration timeout, ConfigurationApplyPolicy policy) {
+        return requestApply(policy).await(timeout);
+    }
+
+    @Override
+    public boolean isConfigurationSynchronized() {
+        return false;
+    }
+
+    @Override
+    public CANDeviceConfigurationStatus getConfigurationStatus() {
+        return new CANDeviceConfigurationStatus(false, 0, -1, 0, false, "Managed motor configuration is not supported by this adapter");
+    }
+
+    @Override
+    public void invalidateConfiguration() {
+        // Legacy adapters do not track configuration confirmation.
+    }
+
+    /** Legacy adapters retain their existing command behavior independently of configuration support. */
+    public boolean isReadyForControl() {
+        return true;
+    }
+
+    protected int getSupportedPidSlotCount() {
+        return totalPidSlot;
+    }
+
+    /** Call after subclass initialization, before registering asynchronous reconciliation. */
+    protected void captureInitialConfiguration() {
+        captureInitialConfiguration(false);
+    }
+
+    /** Managed adapters also own explicit safe defaults when no tunables were supplied. */
+    protected void captureInitialConfiguration(boolean managedDefaults) {
+        if (firstPeriodicCall) {
+            if (usesTunables) {
+                setAllPidValuesFromTunables();
+            } else if (managedDefaults) {
+                setPowerRange(-1, 1);
+                for (int slot = 0; slot < getSupportedPidSlotCount(); slot++) {
+                    setPidDirectly(new XCANMotorControllerPIDProperties(0, 0, 0), slot);
+                }
+            }
+            firstPeriodicCall = false;
+        }
+    }
+
+    /**
      * Set the software forward limit for the motor controller. If the limit is hit, the motor controller will stop. This is
      * evaluated on every periodic call.
      *
@@ -282,7 +366,7 @@ public abstract class XCANMotorController implements DataFrameRefreshable {
             lastAppliedMinOutput = minOutput;
             lastAppliedMaxOutput = maxOutput;
 
-            for (int slot = 0; slot < totalPidSlot; slot++) {
+            for (int slot = 0; slot < getSupportedPidSlotCount(); slot++) {
                 setPIDFromTunables(slot);
             }
         } else {
@@ -306,21 +390,21 @@ public abstract class XCANMotorController implements DataFrameRefreshable {
                 kMinOutputTunable.get());
     }
 
-    private boolean pidValuesDiffer(XCANMotorControllerPIDProperties current, XCANMotorControllerPIDProperties lastApplied) {
+    private boolean pidTunablesDiffer(int slot, XCANMotorControllerPIDProperties lastApplied) {
         if (lastApplied == null) {
             return true;
         }
-        if (Double.compare(current.p(), lastApplied.p()) != 0 || Double.compare(current.i(), lastApplied.i()) != 0
-                || Double.compare(current.d(), lastApplied.d()) != 0) {
+        if (Double.compare(kPTunables.get(slot).get(), lastApplied.p()) != 0 || Double.compare(kITunables.get(slot).get(), lastApplied.i()) != 0
+                || Double.compare(kDTunables.get(slot).get(), lastApplied.d()) != 0) {
             return true;
         }
-        return Double.compare(current.staticFeedForward(), lastApplied.staticFeedForward()) != 0
-                || Double.compare(current.velocityFeedForward(), lastApplied.velocityFeedForward()) != 0
-                || Double.compare(current.gravityFeedForward(), lastApplied.gravityFeedForward()) != 0;
+        return Double.compare(kStaticFFTunables.get(slot).get(), lastApplied.staticFeedForward()) != 0
+                || Double.compare(kVelocityFFTunables.get(slot).get(), lastApplied.velocityFeedForward()) != 0
+                || Double.compare(kGravityFFTunables.get(slot).get(), lastApplied.gravityFeedForward()) != 0;
     }
 
     private void validateSlot(int slot) {
-        if (slot < 0 || slot >= totalPidSlot) {
+        if (slot < 0 || slot >= getSupportedPidSlotCount()) {
             log.warn("Slot is not 0-4. Its now set to 0");
             currentPidSlot = 0;
         }
@@ -333,6 +417,7 @@ public abstract class XCANMotorController implements DataFrameRefreshable {
         unhealthyAlert.set(isUnhealthy);
 
         if (isUnhealthy) {
+            updateConfigurationWhileUnhealthy();
             // If the device is unhealthy none of the other periodic logic
             // will work, so we return early.
             return;
@@ -347,20 +432,19 @@ public abstract class XCANMotorController implements DataFrameRefreshable {
             setPower(0);
         }
 
-        if (usesTunables) {
-            if (firstPeriodicCall) {
-                setAllPidValuesFromTunables();
-                firstPeriodicCall = false;
-            }
+        updateConfigurationFromTunables();
+    }
 
-            // Since it costs the same to set all the PID values, we check to see if any have changed and then set them as a group.
-            // In practice, it would be hard for a human to do this fast enough during tuning to really get any benefit, but it could happen
-            // during some automated process.
-            for (int slot = 0; slot < totalPidSlot; slot++) {
-                var pid = getPIDFromTunables(slot);
-                if (pidValuesDiffer(pid, pidProperties.get(slot))) {
-                    pidProperties.put(slot, pid);
-                    setPidDirectly(pid, slot);
+    /** Managed adapters may retain desired settings here; legacy adapters must not perform configuration I/O. */
+    protected void updateConfigurationWhileUnhealthy() {
+    }
+
+    protected final void updateConfigurationFromTunables() {
+        captureInitialConfiguration();
+        if (usesTunables) {
+            for (int slot = 0; slot < getSupportedPidSlotCount(); slot++) {
+                if (pidTunablesDiffer(slot, pidProperties.get(slot))) {
+                    setPIDFromTunables(slot);
                 }
             }
 
@@ -368,12 +452,10 @@ public abstract class XCANMotorController implements DataFrameRefreshable {
         if (kMinOutputTunable != null && kMaxOutputTunable != null) {
             double maxOutput = kMaxOutputTunable.get();
             double minOutput = kMinOutputTunable.get();
-            if (lastAppliedMaxOutput == null || Double.compare(maxOutput, lastAppliedMaxOutput) != 0) {
+            if (lastAppliedMaxOutput == null || lastAppliedMinOutput == null
+                    || Double.compare(maxOutput, lastAppliedMaxOutput) != 0 || Double.compare(minOutput, lastAppliedMinOutput) != 0) {
                 setPowerRange(minOutput, maxOutput);
                 lastAppliedMaxOutput = maxOutput;
-            }
-            if (lastAppliedMinOutput == null || Double.compare(minOutput, lastAppliedMinOutput) != 0) {
-                setPowerRange(minOutput, maxOutput);
                 lastAppliedMinOutput = minOutput;
             }
         }
