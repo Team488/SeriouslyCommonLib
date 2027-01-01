@@ -30,6 +30,8 @@ import org.wpilib.units.measure.Frequency;
 import org.wpilib.units.measure.Time;
 import org.wpilib.units.measure.Velocity;
 import org.wpilib.units.measure.Voltage;
+
+import static org.wpilib.units.Units.Seconds;
 import org.wpilib.util.Alert;
 
 import dagger.assisted.Assisted;
@@ -422,6 +424,15 @@ public class CANTalonFxWpiAdapter extends XCANMotorController {
         inputs.voltage = getVoltage_internal();
         inputs.current = getCurrent_internal();
         inputs.latencyCompensatedAngle = getRawLatencyCompensatedPosition_internal();
+        inputs.positionLatency = getPositionLatency_internal();
+    }
+
+    private boolean isPositionReadOk() {
+        return rotorPositionSignal.getStatus().isOK() && rotorVelocitySignal.getStatus().isOK();
+    }
+
+    private Time getPositionLatency_internal() {
+        return Seconds.of(isPositionReadOk() ? rotorPositionSignal.getTimestamp().getLatency() : Double.POSITIVE_INFINITY);
     }
 
     /**
@@ -430,7 +441,7 @@ public class CANTalonFxWpiAdapter extends XCANMotorController {
     private Angle getRawLatencyCompensatedPosition_internal() {
         // getLatencyCompensatedValue doesn't check signal status, so a disconnected device would keep extrapolating
         // from its last velocity. Only compensate when both signals are fresh.
-        if (!rotorPositionSignal.getStatus().isOK() || !rotorVelocitySignal.getStatus().isOK()) {
+        if (!isPositionReadOk()) {
             return rotorPositionSignal.getValue();
         }
         return BaseStatusSignal.getLatencyCompensatedValue(rotorPositionSignal, rotorVelocitySignal, MAX_POSITION_LATENCY_COMPENSATION_SECONDS);

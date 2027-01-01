@@ -499,6 +499,16 @@ public abstract class XCANMotorController implements DataFrameRefreshable {
     }
 
     /**
+     * Get how old the position was when the inputs were last refreshed. Consumers can use this to reject stale data.
+     *
+     * @return The position latency. Infinite if the device couldn't be read, and zero on controllers that can't measure
+     *         latency.
+     */
+    public Time getPositionLatency() {
+        return inputs.positionLatency;
+    }
+
+    /**
      * Override the position of the motor controller.
      * <p>
      * Typically, this would be called to zero the reported position of the motor as part of a calibration routine.
