@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.littletonrobotics.junction.LogTable;
 
 import xbot.common.advantage.AKitLogger;
+import xbot.common.concurrent.BackgroundServiceRegistry;
 import xbot.common.injection.electrical_contract.CANBusId;
 import xbot.common.logging.assertion.RobotAssertionManager;
 import xbot.common.logging.assertion.SilentRobotAssertionHandler;
@@ -33,6 +34,23 @@ import static org.junit.jupiter.api.Assertions.fail;
 class AsyncCANRequestServiceTest {
     private static final CANBusId BUS = new CANBusId("can_s0");
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
+
+    @Test
+    void rejectedRegistryRegistrationCannotAcceptOrStartWork() {
+        RobotAssertionManager.configure(new SilentRobotAssertionHandler());
+        var registry = new BackgroundServiceRegistry();
+        registry.close();
+        try (var service = new AsyncCANRequestService(new WorkerSchedulingPolicy(), registry)) {
+            assertEquals(CANRequestOutcome.REJECTED,
+                    service.submit(BUS, this, "unowned", () -> fail("Unowned service must not execute requests"))
+                            .await(Duration.ZERO).outcome());
+            assertFalse(service.registerMaintenance(BUS, this, "unowned",
+                    () -> fail("Unowned service must not execute maintenance")).isAccepted());
+            service.start();
+            assertFalse(service.isStarted());
+            assertEquals(0, service.getMetrics().workerThreadCount());
+        }
+    }
 
     @Test
     void unusedBusesCreateNoLanesAndMetricsDoNotActivateThem() {

@@ -58,7 +58,9 @@ public final class AsyncCANRequestService implements BackgroundService {
     @Inject
     public AsyncCANRequestService(WorkerSchedulingPolicy schedulingPolicy, BackgroundServiceRegistry registry) {
         this(schedulingPolicy);
-        registry.register("CANRequests", this);
+        if (!registry.register("CANRequests", this)) {
+            close();
+        }
     }
 
     /**
