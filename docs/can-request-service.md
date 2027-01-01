@@ -172,10 +172,17 @@ Workers do not call AdvantageKit logging. Collectors must return quickly and
 take a consistent snapshot; the service does not make a consumer's mutable
 backend thread-safe automatically. Device input keys must be unique.
 
+If a collector fails, the service reports the failure and publishes a not-ready
+frame for that device using its last validated revisions, without partial
+outcome events. Other devices still receive their frames. The controlled-test
+assertion policy can intentionally throw instead of continuing.
+
 During replay, the service starts no workers, calls no device collectors, and
-executes no one-shot or maintenance callbacks. It loads the recorded device
+executes no one-shot callbacks or maintenance attempts. It loads the recorded device
 frames instead. Generic one-shot submissions are rejected, not rerun.
 Malformed, stale, or missing confirmation frames do not manufacture readiness.
+Accepted registrations still run their short, replay-safe logical closure
+callbacks during shutdown; those callbacks must not perform native work.
 
 ## Waiting and shutdown
 
@@ -189,6 +196,8 @@ Waiting on the robot thread can prevent that frame from being processed, even
 when the worker has already finished.
 
 Shutdown first rejects new work, cancels queued requests, and closes observers.
+Pending configuration observers retain `CANCELLED` results that both `poll()`
+and `await(timeout)` can read. Already completed results remain unchanged.
 It then waits within a shared finite budget for workers to finish. A running
 native operation is not interrupted and can outlive that budget.
 

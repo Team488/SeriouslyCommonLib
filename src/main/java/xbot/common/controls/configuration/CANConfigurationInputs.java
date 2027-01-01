@@ -21,6 +21,14 @@ public final class CANConfigurationInputs implements LoggableInputs {
     public String[] outcomes = EMPTY_STRINGS;
     public String[] outcomeDetails = EMPTY_STRINGS;
 
+    void clearOutcomes() {
+        requestIds = EMPTY_LONGS;
+        requestedRevisions = EMPTY_LONGS;
+        outcomeConfirmedRevisions = EMPTY_LONGS;
+        outcomes = EMPTY_STRINGS;
+        outcomeDetails = EMPTY_STRINGS;
+    }
+
     @Override
     public void toLog(LogTable table) {
         table.put("Supported", supported);

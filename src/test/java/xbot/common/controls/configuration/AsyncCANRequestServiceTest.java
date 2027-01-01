@@ -15,11 +15,14 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.sun.management.ThreadMXBean;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.littletonrobotics.junction.LogTable;
 
 import xbot.common.advantage.AKitLogger;
 import xbot.common.concurrent.BackgroundServiceRegistry;
 import xbot.common.injection.electrical_contract.CANBusId;
+import xbot.common.logging.assertion.LoudRobotAssertionHandler;
 import xbot.common.logging.assertion.RobotAssertionManager;
 import xbot.common.logging.assertion.SilentRobotAssertionHandler;
 
@@ -28,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -49,6 +53,154 @@ class AsyncCANRequestServiceTest {
             service.start();
             assertFalse(service.isStarted());
             assertEquals(0, service.getMetrics().workerThreadCount());
+        }
+    }
+
+    @Test
+    void collectorFailuresGateOnlyTheFailedDeviceAndDiscardPartialFrames() {
+        var diagnostic = new AtomicReference<RuntimeException>();
+        RobotAssertionManager.configure(new SilentRobotAssertionHandler() {
+            @Override
+            protected void handlePlatformException(RuntimeException exception) {
+                diagnostic.set(exception);
+            }
+        });
+        try (var service = new AsyncCANRequestService()) {
+            var failed = new ConfigurationLoopState(service::isReplay, service::isStarted);
+            var other = new ConfigurationLoopState(service::isReplay, service::isStarted);
+            var tracker = new ConfigurationRevisionTracker(() -> false, service::isStarted);
+            tracker.confirm(0);
+            var failCapture = new AtomicBoolean();
+            service.registerConfiguration("Failed", failed, inputs -> {
+                inputs.supported = true;
+                inputs.healthy = true;
+                inputs.ready = true;
+                inputs.synchronizedConfiguration = true;
+                inputs.desiredRevision = 2;
+                inputs.confirmedRevision = 2;
+                inputs.connectionGeneration = 4;
+                if (failCapture.get()) {
+                    inputs.desiredRevision = 99;
+                    inputs.confirmedRevision = 99;
+                    inputs.connectionGeneration = 99;
+                    inputs.requestIds = new long[] { 99 };
+                    throw new IllegalStateException("Collector failed");
+                }
+            });
+            service.registerConfiguration("Other", other, inputs -> {
+                inputs.ready = true;
+                inputs.synchronizedConfiguration = true;
+                inputs.desiredRevision = tracker.revision();
+                inputs.confirmedRevision = tracker.confirmedRevision();
+            });
+            service.start();
+            assertTrue(service.refreshDataFrame((key, inputs) -> {
+            }));
+            assertTrue(failed.ready());
+            tracker.changed();
+            final var pending = other.observe(tracker.observe(), true, true);
+            tracker.confirm(1);
+            failCapture.set(true);
+            var failureFrame = new LogTable(0);
+            assertTrue(service.refreshDataFrame((key, inputs) -> {
+                if (key.endsWith("/Failed")) {
+                    inputs.toLog(failureFrame);
+                }
+            }));
+            assertFalse(failed.ready());
+            assertFalse(failed.synchronizedConfiguration());
+            assertFalse(failed.inputs().healthy);
+            assertEquals(2, failed.status().desiredRevision());
+            assertEquals(2, failed.status().confirmedRevision());
+            assertEquals(4, failed.status().connectionGeneration());
+            assertEquals(0, failed.inputs().requestIds.length);
+            assertFalse(failureFrame.get("ReadyForControl", true));
+            assertNotNull(diagnostic.get());
+            assertTrue(other.ready());
+            assertTrue(pending.poll().orElseThrow().isApplied());
+            failCapture.set(false);
+            assertTrue(service.refreshDataFrame((key, inputs) -> {
+            }));
+            assertTrue(failed.ready());
+
+            RobotAssertionManager.configure(new LoudRobotAssertionHandler());
+            failCapture.set(true);
+            var reported = assertThrows(RuntimeException.class, () -> service.refreshDataFrame((key, inputs) -> {
+            }));
+            assertEquals("Collector failed", reported.getCause().getMessage());
+            assertFalse(failed.ready(), "Gate before reporting through the controlled-test policy");
+        } finally {
+            RobotAssertionManager.configure(new SilentRobotAssertionHandler());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "null-key", "null-collector", "duplicate-key", "duplicate-state" })
+    void rejectedRegistrationsPreserveAlreadyOwnedState(String rejection) {
+        RobotAssertionManager.configure(new SilentRobotAssertionHandler());
+        try (var service = new AsyncCANRequestService()) {
+            var state = new ConfigurationLoopState(service::isReplay, service::isStarted);
+            state.inputs().ready = true;
+            state.inputs().synchronizedConfiguration = true;
+            state.inputs().confirmedRevision = 0;
+            var captures = new AtomicInteger();
+            assertTrue(service.registerConfiguration("Drive", state, inputs -> captures.incrementAndGet()));
+            assertTrue(service.refreshDataFrame((key, inputs) -> {
+            }));
+            boolean accepted = switch (rejection) {
+                case "null-key" -> service.registerConfiguration(null, state, inputs -> {
+                });
+                case "null-collector" -> service.registerConfiguration("Other", state, null);
+                case "duplicate-key" -> service.registerConfiguration("Drive", state, inputs -> {
+                });
+                default -> service.registerConfiguration("Other", state, inputs -> {
+                });
+            };
+            assertFalse(accepted);
+            assertTrue(state.ready());
+            assertTrue(service.refreshDataFrame((key, inputs) -> {
+            }));
+            assertEquals(2, captures.get());
+            assertTrue(state.ready());
+            var candidate = new ConfigurationLoopState(service::isReplay, service::isStarted);
+            assertFalse(service.registerConfiguration("Drive", candidate, inputs -> {
+            }));
+            var rejected = candidate.observe(
+                    ConfigurationRevisionTracker.completed(ConfigurationApplyOutcome.INVALID_REQUEST, "Candidate"), false, false);
+            assertEquals(ConfigurationApplyOutcome.CANCELLED, rejected.await(Duration.ZERO).outcome());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "stop", "close", "worker-close", "collector-close" })
+    void shutdownPreventsFurtherInputCollectionAndPublication(String shutdown) {
+        try (var service = new AsyncCANRequestService()) {
+            var closeDuringCapture = new AtomicBoolean();
+            var captures = new AtomicInteger();
+            var otherCaptures = new AtomicInteger();
+            service.registerConfiguration("First", new ConfigurationLoopState(service::isReplay, service::isStarted), inputs -> {
+                captures.incrementAndGet();
+                if (closeDuringCapture.get()) {
+                    service.close();
+                }
+            });
+            service.registerConfiguration("Other", new ConfigurationLoopState(service::isReplay, service::isStarted),
+                    inputs -> otherCaptures.incrementAndGet());
+            service.start();
+            assertTrue(service.refreshDataFrame((key, inputs) -> {
+            }));
+            switch (shutdown) {
+                case "stop" -> service.requestStop();
+                case "close" -> service.close();
+                case "worker-close" -> assertTrue(service.submit(BUS, this, "close", () -> {
+                    service.close();
+                    return true;
+                }).await(TIMEOUT).isSuccess());
+                default -> closeDuringCapture.set(true);
+            }
+            assertFalse(service.refreshDataFrame((key, inputs) -> fail("Shutdown must stop publication")));
+            assertEquals("collector-close".equals(shutdown) ? 2 : 1, captures.get());
+            assertEquals(1, otherCaptures.get());
         }
     }
 
