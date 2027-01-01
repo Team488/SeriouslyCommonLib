@@ -19,6 +19,7 @@ import org.wpilib.system.RobotController;
 import org.wpilib.tunable.Tunables;
 
 import xbot.common.advantage.TunableSkippingNT4Publisher;
+import xbot.common.concurrent.BackgroundServiceRegistry;
 import xbot.common.controls.sensors.XTimer;
 import xbot.common.controls.sensors.XTimerImpl;
 import xbot.common.injection.DevicePolice;
@@ -49,6 +50,7 @@ public abstract class BaseRobot extends LoggedRobot {
 
     protected DevicePolice devicePolice;
     protected DataFrameRegistry deviceDataFrameRegistry;
+    private BackgroundServiceRegistry backgroundServices;
 
     /**
      * Selects log replay instead of live desktop simulation. Defaults to simulation. Set before {@link #robotInit()};
@@ -132,7 +134,7 @@ public abstract class BaseRobot extends LoggedRobot {
             setupInjectionModule();
             RobotAssertionManager.configure(injectorComponent.robotAssertionHandler());
             log.info("========== INJECTOR CREATED ==========");
-            this.initializeSystems();
+            initializeServicesAndSystems();
             log.info("========== SYSTEMS INITIALIZED ==========");
             Tunables.publish("Scheduler", CommandScheduler.getInstance());
 
@@ -142,6 +144,24 @@ public abstract class BaseRobot extends LoggedRobot {
             this.initException = e;
             throw e;
         }
+    }
+
+    /**
+     * Starts registered background services before any subsystem or scheduler is resolved. Graph assembly in
+     * createDaggerComponent/setupInjectionModule must not eagerly construct subsystems.
+     */
+    protected final void initializeServicesAndSystems() {
+        backgroundServices = injectorComponent.backgroundServiceRegistry();
+        backgroundServices.start(!Logger.hasReplaySource());
+        initializeSystems();
+    }
+
+    @Override
+    public void close() {
+        if (backgroundServices != null) {
+            backgroundServices.close();
+        }
+        super.close();
     }
 
     protected String getEnableTypeString() {
@@ -248,6 +268,7 @@ public abstract class BaseRobot extends LoggedRobot {
      */
     @Override
     public void utilityPeriodic() {
+        backgroundServices.refreshDataFrame();
     }
 
     double outsidePeriodicStart = 0;
@@ -266,6 +287,7 @@ public abstract class BaseRobot extends LoggedRobot {
 
         // Then, refresh any Subsystem or other components that implement DataFrameRefreshable.
         double dataFrameStart = getPerformanceTimestampInMs();
+        backgroundServices.refreshDataFrame();
         refreshAllDataFrames();
         double dataFrameEnd = getPerformanceTimestampInMs();
         Logger.recordOutput("RefreshDevicesMs", dataFrameEnd - dataFrameStart);

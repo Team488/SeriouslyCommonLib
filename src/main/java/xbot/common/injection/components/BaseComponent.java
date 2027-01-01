@@ -5,6 +5,7 @@ import javax.inject.Named;
 import xbot.common.command.DataFrameRegistry;
 import xbot.common.command.TunableCommandPublisher;
 import xbot.common.command.XScheduler;
+import xbot.common.concurrent.BackgroundServiceRegistry;
 import xbot.common.controls.actuators.XCANLightController;
 import xbot.common.controls.actuators.XCANMotorController;
 import xbot.common.controls.actuators.XCompressor.XCompressorFactory;
@@ -69,6 +70,8 @@ public abstract class BaseComponent {
     public abstract DevicePolice devicePolice();
 
     public abstract DataFrameRegistry dataFrameRegistry();
+
+    public abstract BackgroundServiceRegistry backgroundServiceRegistry();
 
     public abstract TunableCommandPublisher tunableCommandPublisher();
 
