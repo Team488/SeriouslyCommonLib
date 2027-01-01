@@ -243,3 +243,7 @@ The maintenance service itself has no AdvantageKit or replay integration;
 its adapters supply that policy. A service that wraps it can implement
 `BackgroundService` to publish or load its own input frames while keeping
 its worker inactive during replay.
+
+`AsyncCANRequestService` supplies this integration for CAN work, with a separate
+worker for each used bus. See [CAN requests without waiting in the robot
+loop](can-request-service.md) for a beginner-friendly explanation and examples.
