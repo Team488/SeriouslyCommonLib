@@ -42,7 +42,8 @@ public final class AsyncCANRequestService implements BackgroundService {
     private final WorkerSchedulingPolicy schedulingPolicy;
     private final Thread publicationThread = Thread.currentThread();
     private final boolean replay;
-    private final ArrayList<ConfigurationRegistration> configurations = new ArrayList<>();
+    private final Object configurationLock = new Object();
+    private volatile List<ConfigurationRegistration> configurations = List.of();
     private final AKitLogger log;
     private volatile long unavailableRetryNanos = 250_000_000L;
 
@@ -103,32 +104,31 @@ public final class AsyncCANRequestService implements BackgroundService {
 
     /** Registers one device's loop inputs before workers are given its callback. */
     public boolean registerConfiguration(String key, ConfigurationLoopState state, Consumer<CANConfigurationInputs> capture) {
-        if (key == null || state == null || capture == null || background.isClosed()) {
-            closeUnregisteredState(state);
-            return false;
-        }
-        for (int index = 0; index < configurations.size(); index++) {
-            ConfigurationRegistration registration = configurations.get(index);
-            if (registration.key.equals("AsyncCANRequestWorker/Devices/" + key) || registration.state == state) {
-                closeUnregisteredState(state);
-                RobotAssertionManager.fail("Duplicate CAN configuration input key or state: " + key);
+        synchronized (configurationLock) {
+            if (key == null || state == null || capture == null || background.isClosed()) {
+                if (state != null && !ownsConfigurationState(state)) {
+                    state.close();
+                }
                 return false;
             }
-        }
-        configurations.add(new ConfigurationRegistration("AsyncCANRequestWorker/Devices/" + key, state, capture));
-        return true;
-    }
-
-    private void closeUnregisteredState(ConfigurationLoopState state) {
-        if (state == null) {
-            return;
-        }
-        for (int index = 0; index < configurations.size(); index++) {
-            if (configurations.get(index).state == state) {
-                return;
+            boolean owned = ownsConfigurationState(state);
+            String logKey = "AsyncCANRequestWorker/Devices/" + key;
+            if (!owned && configurations.stream().noneMatch(registration -> registration.key.equals(logKey))) {
+                var updated = new ArrayList<>(configurations);
+                updated.add(new ConfigurationRegistration(logKey, state, capture));
+                configurations = List.copyOf(updated);
+                return true;
+            }
+            if (!owned) {
+                state.close();
             }
         }
-        state.close();
+        RobotAssertionManager.fail("Duplicate CAN configuration input key or state: " + key);
+        return false;
+    }
+
+    private boolean ownsConfigurationState(ConfigurationLoopState state) {
+        return configurations.stream().anyMatch(registration -> registration.state == state);
     }
 
     /** Captures and logs one frame before robot decisions. Replay loads it without consulting workers. */
@@ -141,6 +141,7 @@ public final class AsyncCANRequestService implements BackgroundService {
         if (Thread.currentThread() != publicationThread || isWorkerThread() || background.isClosed()) {
             return false;
         }
+        var registrations = configurations;
         if (!replay) {
             captureMetrics(System.nanoTime());
             log.record("Running", isStarted());
@@ -148,11 +149,11 @@ public final class AsyncCANRequestService implements BackgroundService {
             for (int index = 0; index < buses.length; index++) {
                 buses[index].recordMetrics();
             }
-            for (int index = 0; index < configurations.size(); index++) {
+            for (int index = 0; index < registrations.size(); index++) {
                 if (background.isClosed()) {
                     return false;
                 }
-                ConfigurationRegistration registration = configurations.get(index);
+                ConfigurationRegistration registration = registrations.get(index);
                 try {
                     registration.capture.accept(registration.state.inputs());
                     registration.state.captureOutcomes();
@@ -163,11 +164,11 @@ public final class AsyncCANRequestService implements BackgroundService {
                 }
             }
         }
-        for (int index = 0; index < configurations.size(); index++) {
+        for (int index = 0; index < registrations.size(); index++) {
             if (background.isClosed()) {
                 return false;
             }
-            ConfigurationRegistration registration = configurations.get(index);
+            ConfigurationRegistration registration = registrations.get(index);
             processInputs.accept(registration.key, registration.state.inputs());
             registration.state.publish();
         }
@@ -292,8 +293,13 @@ public final class AsyncCANRequestService implements BackgroundService {
     @Override
     public void requestStop() {
         background.requestStop();
-        for (int index = 0; index < configurations.size(); index++) {
-            configurations.get(index).state.close();
+        List<ConfigurationRegistration> registrations;
+        // Include registrations that passed the open check before background shutdown.
+        synchronized (configurationLock) {
+            registrations = configurations;
+        }
+        for (var registration : registrations) {
+            registration.state.close();
         }
     }
 

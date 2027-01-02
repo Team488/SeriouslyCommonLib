@@ -21,6 +21,9 @@ public final class ConfigurationLoopState {
     private long publishedRevision;
     private long publishedConfirmedRevision = -1;
     private boolean publishedSupported;
+    private boolean publishedReady;
+    private boolean publishedSynchronized;
+    private String publishedDetail = inputs.detail;
     private boolean disablingBarrier;
     private boolean closed;
     private boolean hasBeenReady;
@@ -55,6 +58,7 @@ public final class ConfigurationLoopState {
     /** Discard a collector's partial writes and publish a gated frame with the last validated revisions. */
     synchronized void captureFailure(String detail) {
         disablingBarrier = true;
+        publishedDetail = detail;
         inputs.supported = publishedSupported;
         inputs.healthy = false;
         inputs.ready = false;
@@ -157,6 +161,9 @@ public final class ConfigurationLoopState {
         publishedRevision = inputs.desiredRevision;
         publishedConfirmedRevision = inputs.confirmedRevision;
         publishedSupported = inputs.supported;
+        publishedReady = inputs.ready;
+        publishedSynchronized = inputs.synchronizedConfiguration;
+        publishedDetail = inputs.detail;
         for (int i = 0; i < count; i++) {
             LoopHandle handle = find(inputs.requestIds[i]);
             handle.requested = inputs.requestedRevisions[i];
@@ -184,6 +191,7 @@ public final class ConfigurationLoopState {
 
     private void invalidFrame(String detail) {
         disablingBarrier = true;
+        publishedDetail = detail;
         inputs.ready = false;
         inputs.synchronizedConfiguration = false;
         inputs.detail = detail;
@@ -200,7 +208,7 @@ public final class ConfigurationLoopState {
     }
 
     public synchronized boolean ready() {
-        return !closed && !disablingBarrier && inputs.ready;
+        return !closed && !disablingBarrier && publishedReady;
     }
 
     public synchronized boolean hasBeenReady() {
@@ -212,12 +220,12 @@ public final class ConfigurationLoopState {
     }
 
     public synchronized boolean synchronizedConfiguration() {
-        return !closed && !disablingBarrier && inputs.synchronizedConfiguration;
+        return !closed && !disablingBarrier && publishedSynchronized;
     }
 
     public synchronized CANDeviceConfigurationStatus status() {
-        return new CANDeviceConfigurationStatus(inputs.supported, inputs.desiredRevision, inputs.confirmedRevision,
-                inputs.connectionGeneration, synchronizedConfiguration(), inputs.detail);
+        return new CANDeviceConfigurationStatus(publishedSupported, publishedRevision, publishedConfirmedRevision,
+                publishedGeneration, synchronizedConfiguration(), publishedDetail);
     }
 
     /** Shutdown retains cancellation for pending handles and releases waiters without replacing historical results. */
@@ -305,7 +313,7 @@ public final class ConfigurationLoopState {
         }
 
         private ConfigurationApplyResult transientResult(ConfigurationApplyOutcome outcome, String detail) {
-            return new ConfigurationApplyResult(outcome, requested, inputs.confirmedRevision, detail);
+            return new ConfigurationApplyResult(outcome, requested, publishedConfirmedRevision, detail);
         }
     }
 }

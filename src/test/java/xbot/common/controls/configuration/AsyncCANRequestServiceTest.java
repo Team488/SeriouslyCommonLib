@@ -205,6 +205,33 @@ class AsyncCANRequestServiceTest {
     }
 
     @Test
+    void concurrentRegistrationAndShutdownCannotLeavePendingObservers() throws InterruptedException {
+        for (int attempt = 0; attempt < 100; attempt++) {
+            try (var service = new AsyncCANRequestService()) {
+                var state = new ConfigurationLoopState(service::isReplay, service::isStarted);
+                var pending = state.observe(
+                        ConfigurationRevisionTracker.completed(ConfigurationApplyOutcome.INVALID_REQUEST, "Pending frame"), false, false);
+                var start = new CountDownLatch(1);
+                var stopped = new CountDownLatch(1);
+                Thread.ofVirtual().start(() -> {
+                    try {
+                        start.await();
+                        service.requestStop();
+                    } catch (InterruptedException failure) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        stopped.countDown();
+                    }
+                });
+                start.countDown();
+                service.registerConfiguration("Drive", state, inputs -> fail("Stopped service must not collect inputs"));
+                assertTrue(stopped.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS));
+                assertEquals(ConfigurationApplyOutcome.CANCELLED, pending.poll().orElseThrow().outcome());
+            }
+        }
+    }
+
+    @Test
     void unusedBusesCreateNoLanesAndMetricsDoNotActivateThem() {
         try (var service = new AsyncCANRequestService()) {
             assertEquals(0, service.getMetrics().buses().size());
