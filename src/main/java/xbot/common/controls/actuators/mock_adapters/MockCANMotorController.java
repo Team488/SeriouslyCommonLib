@@ -107,7 +107,7 @@ public class MockCANMotorController extends ManagedCANMotorController {
         if (!isValidPowerRequest(power)) {
             return;
         }
-        if (!isReadyForControl()) {
+        if (power == 0 || !isReadyForControl()) {
             neutralize();
             return;
         }
@@ -203,7 +203,7 @@ public class MockCANMotorController extends ManagedCANMotorController {
         if (!isValidVoltageRequest(voltage)) {
             return;
         }
-        if (!isReadyForControl()) {
+        if (voltage.in(Volts) == 0 || !isReadyForControl()) {
             neutralize();
             return;
         }

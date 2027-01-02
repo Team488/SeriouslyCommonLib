@@ -8,6 +8,7 @@ import java.util.function.LongSupplier;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import xbot.common.controls.configuration.AsyncCANRequestService;
@@ -30,6 +31,57 @@ import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ManagedMotorSupportTest extends BaseCommonLibTest {
+    enum GateReason {
+        REQUEST, INVALIDATE, DISABLE, INPUT
+    }
+
+    @ParameterizedTest
+    @EnumSource(GateReason.class)
+    void closingGateImmediatelyReplacesActiveOutputWithoutConfirmingSettings(GateReason reason) {
+        try (var service = new AsyncCANRequestService(); var support = new ManagedMotorSupport(service, true)) {
+            var backend = new Backend();
+            service.start();
+            support.registerMaintenance("StopMotor", new CANBusId("can_s0"), this, "StopMotor", backend, () -> {
+            });
+            support.requestApply(ConfigurationApplyPolicy.CONTINUE_CONTROL);
+            backend.confirm();
+            service.refreshDataFrame();
+            assertTrue(support.ready());
+            backend.power = 0.7;
+            int stops = backend.stops;
+            switch (reason) {
+                case REQUEST -> assertTrue(support.requestApply(ConfigurationApplyPolicy.DISABLE_UNTIL_CONFIRMED).poll().isEmpty());
+                case INVALIDATE -> support.invalidateConfiguration();
+                case DISABLE -> support.disableControl();
+                case INPUT -> {
+                    backend.invalidate();
+                    service.refreshDataFrame();
+                }
+                default -> throw new AssertionError("Unexpected gate reason: " + reason);
+            }
+            assertEquals(0, backend.power);
+            assertEquals(stops + 1, backend.stops);
+            assertFalse(support.ready());
+            assertFalse(support.synchronizedConfiguration());
+        }
+    }
+
+    @Test
+    void replayClosesGateWithoutSendingNativeStopRequests() {
+        try (var service = new AsyncCANRequestService(8, Duration.ofSeconds(1), new xbot.common.controls.configuration.WorkerSchedulingPolicy(), true);
+                var support = new ManagedMotorSupport(service, true)) {
+            var backend = new Backend();
+            service.start();
+            support.registerMaintenance("ReplayStopMotor", new CANBusId("can_s0"), this, "ReplayStopMotor", backend, () -> {
+            });
+            support.requestApply(ConfigurationApplyPolicy.DISABLE_UNTIL_CONFIRMED);
+            support.disableControl();
+            support.invalidateConfiguration();
+            assertEquals(0, backend.stops);
+            assertFalse(support.ready());
+        }
+    }
+
     @Test
     void startupPolicyUsesPublishedReadinessAndRejectedRequestsPreserveIt() {
         RobotAssertionManager.configure(new SilentRobotAssertionHandler());
@@ -162,6 +214,15 @@ class ManagedMotorSupportTest extends BaseCommonLibTest {
         private boolean callersStopped = true;
         private ConfigurationApplyPolicy lastPolicy;
         private LongSupplier operation = () -> 250_000_000L;
+        private double power;
+        private int stops;
+
+        @Override
+        public boolean stop() {
+            stops++;
+            power = 0;
+            return !closed;
+        }
 
         @Override
         public ConfigurationApplyHandle request(ConfigurationApplyPolicy policy) {

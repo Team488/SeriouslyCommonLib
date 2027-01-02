@@ -181,7 +181,11 @@ public final class ManagedMotorSupport implements AutoCloseable {
      * @return handle whose results come from input frames, or the original handle for a standalone mock
      */
     public ConfigurationApplyHandle observe(ConfigurationApplyHandle handle, boolean disablesControl) {
-        return loopManaged ? loopState.observe(handle, disablesControl, true) : handle;
+        ConfigurationApplyHandle observed = loopManaged ? loopState.observe(handle, disablesControl, true) : handle;
+        if (disablesControl) {
+            stopOutput();
+        }
+        return observed;
     }
 
     /**
@@ -227,7 +231,13 @@ public final class ManagedMotorSupport implements AutoCloseable {
      */
     public void registerInputs(String name, Consumer<CANConfigurationInputs> collector) {
         if (loopManaged) {
-            requests.registerConfiguration(name, loopState, collector);
+            requests.registerConfiguration(name, loopState, inputs -> {
+                boolean wasReady = ready();
+                collector.accept(inputs);
+                if (wasReady && !inputs.ready) {
+                    stopOutput();
+                }
+            });
         }
     }
 
@@ -273,6 +283,7 @@ public final class ManagedMotorSupport implements AutoCloseable {
                 deviceName + " configuration is not confirmed", Alert.Level.HIGH);
         commandAlert = new Alert(AlertGroups.DEVICE_HEALTH, alertId + "-command",
                 deviceName + " command failed or was rejected", Alert.Level.HIGH);
+        stopOutput();
         registerInputs(name, configuration::captureInputs);
         maintenance = requests.registerMaintenance(bus, owner, "configuration", configuration::step, this::closeLogicalState);
         configuration.setWake(maintenance::wake);
@@ -316,19 +327,24 @@ public final class ManagedMotorSupport implements AutoCloseable {
             RobotAssertionManager.fail("Motor maintenance is not registered");
             return;
         }
-        disableControl();
         configuration.invalidate();
         observe(configuration.request(ConfigurationApplyPolicy.CONTINUE_CONTROL), true);
     }
 
     /**
-     * Changes only the permission flag that blocks new control commands. It does not send a zero-output command, mark
-     * settings unknown, schedule work, or track a result. Use it alongside backend recovery: the backend must handle old
-     * motor output, and a later checked frame can reopen the gate. This method does nothing in standalone mode.
+     * Closes the control gate and immediately replaces active output with neutral. It does not mark settings unknown,
+     * schedule work, or track a result. A later checked frame can reopen the gate. Replay sends no native requests.
      */
     public void disableControl() {
         if (loopManaged) {
             loopState.disableControl();
+        }
+        stopOutput();
+    }
+
+    private void stopOutput() {
+        if (configuration != null && !requests.isReplay()) {
+            recordCommandStatus(configuration.stop());
         }
     }
 
