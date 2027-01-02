@@ -134,7 +134,8 @@ public abstract class BaseRobot extends LoggedRobot {
             setupInjectionModule();
             RobotAssertionManager.configure(injectorComponent.robotAssertionHandler());
             log.info("========== INJECTOR CREATED ==========");
-            initializeServicesAndSystems();
+            initializeBackgroundServices();
+            initializeSystems();
             log.info("========== SYSTEMS INITIALIZED ==========");
             Tunables.publish("Scheduler", CommandScheduler.getInstance());
 
@@ -144,16 +145,6 @@ public abstract class BaseRobot extends LoggedRobot {
             this.initException = e;
             throw e;
         }
-    }
-
-    /**
-     * Starts registered background services before any subsystem or scheduler is resolved. Graph assembly in
-     * createDaggerComponent/setupInjectionModule must not eagerly construct subsystems.
-     */
-    protected final void initializeServicesAndSystems() {
-        backgroundServices = injectorComponent.backgroundServiceRegistry();
-        backgroundServices.start(!Logger.hasReplaySource());
-        initializeSystems();
     }
 
     @Override
@@ -193,6 +184,11 @@ public abstract class BaseRobot extends LoggedRobot {
         String matchStatus = MatchState.getMatchType().toString() + " " + MatchState.getMatchNumber() + " " + MatchState.getReplayNumber();
         String enableStatus = getEnableTypeString();
         String matchContext = dsStatus + ", " + fmsStatus + ", " + enableStatus + ", " + matchStatus;
+    }
+
+    protected void initializeBackgroundServices() {
+        backgroundServices = injectorComponent.backgroundServiceRegistry();
+        backgroundServices.start(!Logger.hasReplaySource());
     }
 
     protected void initializeSystems() {

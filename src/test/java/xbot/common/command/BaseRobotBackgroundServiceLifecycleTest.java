@@ -223,7 +223,8 @@ class BaseRobotBackgroundServiceLifecycleTest extends BaseCommonLibTest {
         @Override
         public void robotInit() {
             setupInjectionModule();
-            initializeServicesAndSystems();
+            initializeBackgroundServices();
+            initializeSystems();
         }
 
         @Override
