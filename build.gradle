@@ -77,6 +77,19 @@ dependencies {
     implementation 'org.apache.logging.log4j:log4j-api:2.25.6'
     implementation 'org.apache.logging.log4j:log4j-core:2.25.6'
 
+    // OpenTelemetry. Consumers download the SCL jar without transitive dependencies, so they must
+    // declare these too. The JDK HTTP sender avoids pulling in OkHttp and the Kotlin runtime.
+    // The BOM version must match the one the Log4j appender was built against.
+    implementation platform('io.opentelemetry:opentelemetry-bom:1.68.0')
+    implementation 'io.opentelemetry:opentelemetry-api'
+    implementation 'io.opentelemetry:opentelemetry-sdk'
+    implementation('io.opentelemetry:opentelemetry-exporter-otlp') {
+        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-sender-okhttp'
+    }
+    implementation 'io.opentelemetry:opentelemetry-exporter-sender-jdk'
+    implementation 'io.opentelemetry.instrumentation:opentelemetry-log4j-appender-2.17:2.34.0-alpha'
+    testImplementation 'io.opentelemetry:opentelemetry-sdk-testing'
+
     implementation 'org.scala-lang:scala-library:2.11.12'
     testImplementation 'org.scalatest:scalatest_2.11:3.0.0'
 

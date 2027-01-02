@@ -3,11 +3,14 @@
       <Console name="STDOUT" target="SYSTEM_OUT">
          <PatternLayout pattern="%5p | %d | %L | %-40c{1} | %m%n"/>
       </Console>
+      <!-- Does nothing until RobotTelemetry connects it to a collector. -->
+      <OpenTelemetry name="OTel" captureExperimentalAttributes="true"/>
    </Appenders>
    <Loggers>
       <Logger name="org.apache.log4j.xml" level="info"/>
       <Root level="info">
          <AppenderRef ref="STDOUT"/>
+         <AppenderRef ref="OTel"/>
       </Root>
    </Loggers>
 </Configuration>

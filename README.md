@@ -75,3 +75,15 @@ Although we do plan to maintain this library for use in our own robots, we'd lov
 Before sending a PR, run `git config core.hooksPath githooks` once per clone so your commits get
 auto-formatted to match the project's style. See [AGENTS.md](AGENTS.md) for full build, test, and
 formatting instructions.
+
+## Telemetry
+
+Running robot code sends Log4j messages and selected AdvantageKit values to an OpenTelemetry collector over
+OTLP/HTTP. It goes to `http://localhost:4318` in the simulator and `http://otel.local:4318` on a robot. Set the
+`OtelEndpoint` robot Preference to use another address, or to `off` to disable it. Running without a collector is
+fine. Unit tests and log replay send nothing.
+
+To export more values, override `BaseRobot.getTelemetryMetricPrefixes()`.
+
+Robot projects download this library without its dependencies, so they must declare the `io.opentelemetry`
+dependencies listed in `build.gradle`.
