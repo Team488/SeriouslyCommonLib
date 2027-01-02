@@ -14,6 +14,7 @@ import xbot.common.controls.actuators.XDoubleSolenoid.XDoubleSolenoidFactory;
 import xbot.common.controls.actuators.XPWM.XPWMFactory;
 import xbot.common.controls.actuators.XSolenoid.XSolenoidFactory;
 import xbot.common.controls.actuators.XSpeedController.XSpeedControllerFactory;
+import xbot.common.controls.configuration.AsyncCANRequestService;
 import xbot.common.controls.sensors.XAbsoluteEncoder.XAbsoluteEncoderFactory;
 import xbot.common.controls.sensors.XAnalogDistanceSensor.XAnalogDistanceSensorFactory;
 import xbot.common.controls.sensors.XAnalogInput.XAnalogInputFactory;
@@ -70,6 +71,8 @@ public abstract class BaseComponent {
     public abstract DevicePolice devicePolice();
 
     public abstract DataFrameRegistry dataFrameRegistry();
+
+    public abstract AsyncCANRequestService asyncCANRequestService();
 
     public abstract BackgroundServiceRegistry backgroundServiceRegistry();
 
