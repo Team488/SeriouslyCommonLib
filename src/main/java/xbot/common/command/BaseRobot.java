@@ -1,6 +1,7 @@
 package xbot.common.command;
 
 import java.io.File;
+import java.util.List;
 
 import org.apache.logging.log4j.LogManager;
 import org.littletonrobotics.junction.LogFileUtil;
@@ -15,6 +16,7 @@ import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.bus.CANPort;
 import org.wpilib.hardware.power.PowerDistribution;
+import org.wpilib.preferences.Preferences;
 import org.wpilib.system.RobotController;
 import org.wpilib.tunable.Tunables;
 
@@ -26,6 +28,8 @@ import xbot.common.injection.components.BaseComponent;
 import xbot.common.logging.assertion.RobotAssertionManager;
 import xbot.common.properties.TunableManager;
 import xbot.common.subsystems.autonomous.AutonomousCommandSelector;
+import xbot.common.telemetry.RobotTelemetry;
+import xbot.common.telemetry.TelemetryEndpoint;
 
 /**
  * Core Robot class which configures logging, tunables, scheduling, and the injector. Required for a fair amount of
@@ -58,6 +62,9 @@ public abstract class BaseRobot extends LoggedRobot {
 
     public Throwable initException = null;
 
+    // Only set when running through startCompetition(), so unit tests calling robotInit() stay offline.
+    private RobotTelemetry telemetry;
+
     public BaseRobot() {
     }
 
@@ -68,8 +75,36 @@ public abstract class BaseRobot extends LoggedRobot {
     /** Initializes SCL before AdvantageKit starts simulation and the robot loop. */
     @Override
     public void startCompetition() {
+        startTelemetry();
         robotInit();
         super.startCompetition();
+    }
+
+    private void startTelemetry() {
+        if (!isReal() && useReplay) {
+            return;
+        }
+        try {
+            TelemetryEndpoint.resolve(Preferences.getString(TelemetryEndpoint.PREFERENCE_KEY, ""), isReal())
+                    .ifPresent(endpoint -> telemetry = RobotTelemetry.start(endpoint, RobotController.getTeamNumber(), isReal()));
+        } catch (RuntimeException e) {
+            // A bad endpoint must never stop the robot from starting.
+            LogManager.getLogger(BaseRobot.class).error("Unable to start OpenTelemetry export", e);
+        }
+    }
+
+    /**
+     * AdvantageKit log key prefixes which are exported as OpenTelemetry metrics. Override and add to this list to export
+     * more; every distinct key becomes its own metric, so avoid exporting everything.
+     */
+    protected List<String> getTelemetryMetricPrefixes() {
+        return List.of(
+                "/SystemStats/",
+                "/RealOutputs/LoggedRobot/",
+                "/RealOutputs/OutsidePeriodicMs",
+                "/RealOutputs/RefreshTunablesMs",
+                "/RealOutputs/RefreshDevicesMs",
+                "/RealOutputs/SchedulerMs");
     }
 
     /**
@@ -123,6 +158,10 @@ public abstract class BaseRobot extends LoggedRobot {
                 String logPath = LogFileUtil.findReplayLog(); // Pull the replay log from AdvantageScope (or prompt the user)
                 Logger.setReplaySource(new WPILOGReader(logPath)); // Read replay log
                 Logger.addDataReceiver(new WPILOGWriter(LogFileUtil.addPathSuffix(logPath, "_sim"))); // Save outputs to a new log
+            }
+
+            if (telemetry != null) {
+                Logger.addDataReceiver(telemetry.createMetricsReceiver(getTelemetryMetricPrefixes()));
             }
 
             Logger.start(); // Start logging! No more data receivers, replay sources, or metadata values may be added.
