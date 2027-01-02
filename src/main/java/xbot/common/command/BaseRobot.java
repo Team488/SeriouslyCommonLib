@@ -19,6 +19,7 @@ import org.wpilib.system.RobotController;
 import org.wpilib.tunable.Tunables;
 
 import xbot.common.advantage.TunableSkippingNT4Publisher;
+import xbot.common.concurrent.BackgroundServiceRegistry;
 import xbot.common.controls.sensors.XTimer;
 import xbot.common.controls.sensors.XTimerImpl;
 import xbot.common.injection.DevicePolice;
@@ -49,6 +50,7 @@ public abstract class BaseRobot extends LoggedRobot {
 
     protected DevicePolice devicePolice;
     protected DataFrameRegistry deviceDataFrameRegistry;
+    private BackgroundServiceRegistry backgroundServices;
 
     /**
      * Selects log replay instead of live desktop simulation. Defaults to simulation. Set before {@link #robotInit()};
@@ -132,7 +134,8 @@ public abstract class BaseRobot extends LoggedRobot {
             setupInjectionModule();
             RobotAssertionManager.configure(injectorComponent.robotAssertionHandler());
             log.info("========== INJECTOR CREATED ==========");
-            this.initializeSystems();
+            initializeBackgroundServices();
+            initializeSystems();
             log.info("========== SYSTEMS INITIALIZED ==========");
             Tunables.publish("Scheduler", CommandScheduler.getInstance());
 
@@ -141,6 +144,17 @@ public abstract class BaseRobot extends LoggedRobot {
         } catch (Exception e) {
             this.initException = e;
             throw e;
+        }
+    }
+
+    @Override
+    public void close() {
+        try {
+            if (backgroundServices != null) {
+                backgroundServices.close();
+            }
+        } finally {
+            super.close();
         }
     }
 
@@ -170,6 +184,11 @@ public abstract class BaseRobot extends LoggedRobot {
         String matchStatus = MatchState.getMatchType().toString() + " " + MatchState.getMatchNumber() + " " + MatchState.getReplayNumber();
         String enableStatus = getEnableTypeString();
         String matchContext = dsStatus + ", " + fmsStatus + ", " + enableStatus + ", " + matchStatus;
+    }
+
+    protected void initializeBackgroundServices() {
+        backgroundServices = injectorComponent.backgroundServiceRegistry();
+        backgroundServices.start(!Logger.hasReplaySource());
     }
 
     protected void initializeSystems() {
@@ -248,6 +267,7 @@ public abstract class BaseRobot extends LoggedRobot {
      */
     @Override
     public void utilityPeriodic() {
+        backgroundServices.refreshDataFrame();
     }
 
     double outsidePeriodicStart = 0;
@@ -266,6 +286,7 @@ public abstract class BaseRobot extends LoggedRobot {
 
         // Then, refresh any Subsystem or other components that implement DataFrameRefreshable.
         double dataFrameStart = getPerformanceTimestampInMs();
+        backgroundServices.refreshDataFrame();
         refreshAllDataFrames();
         double dataFrameEnd = getPerformanceTimestampInMs();
         Logger.recordOutput("RefreshDevicesMs", dataFrameEnd - dataFrameStart);
