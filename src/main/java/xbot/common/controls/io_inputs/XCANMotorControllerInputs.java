@@ -18,4 +18,5 @@ public class XCANMotorControllerInputs {
     public AngularVelocity angularVelocity = RPM.zero();
     public Voltage voltage = Volts.zero();
     public Current current = Amps.zero();
+    public double dutyCycle;
 }

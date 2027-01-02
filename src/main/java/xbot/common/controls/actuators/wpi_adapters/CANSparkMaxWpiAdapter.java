@@ -1,25 +1,11 @@
 package xbot.common.controls.actuators.wpi_adapters;
 
-import com.revrobotics.PersistMode;
-import com.revrobotics.ResetMode;
-import com.revrobotics.spark.ClosedLoopSlot;
 import com.revrobotics.spark.SparkBase;
-import com.revrobotics.spark.SparkLowLevel;
 import com.revrobotics.spark.SparkMax;
-import com.revrobotics.spark.config.SparkBaseConfig;
-import com.revrobotics.spark.config.SparkExtendedConfig;
-import com.revrobotics.spark.config.SparkMaxConfig;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
-import org.wpilib.units.AngularAccelerationUnit;
 import org.wpilib.units.measure.Angle;
-import org.wpilib.units.measure.AngularAcceleration;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.Current;
-import org.wpilib.units.measure.Frequency;
-import org.wpilib.units.measure.Time;
-import org.wpilib.units.measure.Velocity;
 import org.wpilib.units.measure.Voltage;
 
 import dagger.assisted.Assisted;
@@ -27,260 +13,192 @@ import dagger.assisted.AssistedFactory;
 import dagger.assisted.AssistedInject;
 
 import xbot.common.command.DataFrameRegistry;
-import xbot.common.controls.actuators.XCANMotorController;
+import xbot.common.controls.actuators.ManagedCANMotorController;
+import xbot.common.controls.actuators.MotorConfigurationUpdate;
 import xbot.common.controls.actuators.XCANMotorControllerPIDProperties;
+import xbot.common.controls.configuration.AsyncCANRequestService;
+import xbot.common.controls.configuration.ConfigurationApplyHandle;
+import xbot.common.controls.configuration.ConfigurationApplyOutcome;
+import xbot.common.controls.configuration.ConfigurationApplyPolicy;
 import xbot.common.controls.io_inputs.XCANMotorControllerInputs;
 import xbot.common.injection.DevicePolice;
+import xbot.common.injection.electrical_contract.CANBusId;
 import xbot.common.injection.electrical_contract.CANMotorControllerInfo;
-import xbot.common.injection.electrical_contract.CANMotorControllerOutputConfig;
-import xbot.common.injection.electrical_contract.SparkMaxMotorControllerOutputConfig;
-import xbot.common.logging.assertion.RobotAssertionManager;
 import xbot.common.properties.PowerDistributionProperties;
 import xbot.common.properties.TunableFactory;
-import xbot.common.resiliency.DeviceHealth;
 
 import static org.wpilib.units.Units.Amps;
 import static org.wpilib.units.Units.RPM;
 import static org.wpilib.units.Units.Rotations;
-import static org.wpilib.units.Units.Second;
-import static org.wpilib.units.Units.Seconds;
 import static org.wpilib.units.Units.Volts;
 
-public class CANSparkMaxWpiAdapter extends XCANMotorController {
-
+/** SparkMax wrapper with retained desired parameters and worker-owned confirmation. */
+public class CANSparkMaxWpiAdapter extends ManagedCANMotorController implements AutoCloseable {
     @AssistedFactory
     public abstract static class CANSparkMaxWpiAdapterFactory implements XCANMotorControllerFactory {
         public abstract CANSparkMaxWpiAdapter create(@Assisted("info") CANMotorControllerInfo info, @Assisted("owningSystemPrefix") String owningSystemPrefix,
                 @Assisted("pidTunablePrefix") String pidTunablePrefix, @Assisted("defaultPIDProperties") XCANMotorControllerPIDProperties defaultPIDProperties);
     }
 
-    private static final Logger log = LogManager.getLogger(CANSparkMaxWpiAdapter.class);
-
     private final SparkMax internalSparkMax;
-
-    private double minPower = -1.0;
-    private double maxPower = 1.0;
+    private final SparkMaxConfigurationCache configurationCache;
 
     @AssistedInject
     public CANSparkMaxWpiAdapter(@Assisted("info") CANMotorControllerInfo info, @Assisted("owningSystemPrefix") String owningSystemPrefix,
             TunableFactory tunableFactory, DevicePolice police, @Assisted("pidTunablePrefix") String pidTunablePrefix,
             @Assisted("defaultPIDProperties") XCANMotorControllerPIDProperties defaultPIDProperties, DataFrameRegistry dataFrameRegistry,
-            PowerDistributionProperties pdProperties) {
-        super(info, owningSystemPrefix, tunableFactory, police, pidTunablePrefix, defaultPIDProperties, dataFrameRegistry, pdProperties);
-
-        this.internalSparkMax = new SparkMax(info.busId().toWpiCANPort(), info.deviceId(), SparkLowLevel.MotorType.kBrushless);
+            PowerDistributionProperties pdProperties, AsyncCANRequestService requests) {
+        super(new CANMotorControllerInfo(info.name(), info.type(), CANBusId.fromPort(info.busId().toWpiCANPort()),
+                info.deviceId(), info.pdhPort(), info.outputConfig()), owningSystemPrefix, tunableFactory, police,
+                pidTunablePrefix, defaultPIDProperties, dataFrameRegistry, pdProperties, requests);
+        internalSparkMax = new SparkMax(busId.toWpiCANPort(), info.deviceId(), SparkMax.MotorType.kBrushless);
+        var transport = new SparkMaxConfigurationTransport(internalSparkMax);
+        configurationCache = new SparkMaxConfigurationCache(transport, commandLock,
+                AsyncCANRequestService::isWorkerThread, requests::isStarted, requests::unavailableRetryDelayNanos);
         setConfiguration(info.outputConfig());
+        captureInitialConfiguration(true);
+        motorSupport.registerMaintenance(akitName, busId, this,
+                "SparkMax " + info.deviceId() + " (" + info.name() + ")", configurationCache, internalSparkMax::close);
     }
 
     @Override
-    public void setConfiguration(CANMotorControllerOutputConfig outputConfig) {
-        SparkExtendedConfig config = new SparkMaxConfig();
-        config.inverted(outputConfig.inversionType == CANMotorControllerOutputConfig.InversionType.Inverted)
-                .idleMode(outputConfig.neutralMode == CANMotorControllerOutputConfig.NeutralMode.Brake ? SparkBaseConfig.IdleMode.kBrake
-                        : SparkBaseConfig.IdleMode.kCoast);
-
-        if (outputConfig.getClass() != SparkMaxMotorControllerOutputConfig.class) {
-            log.error("Tried to set Spark Max {} ({}) configuration with incompatible config class {}. Skipping device-specific settings.", deviceId, akitName,
-                    outputConfig.getClass().getSimpleName());
-        } else {
-            var sparkConfig = (SparkMaxMotorControllerOutputConfig) outputConfig;
-
-            config.smartCurrentLimit((int) sparkConfig.sparkStallCurrentLimit.in(Amps), (int) sparkConfig.sparkFreeCurrentLimit.in(Amps),
-                    (int) sparkConfig.sparkStallSpeed.in(RPM));
+    public ConfigurationApplyHandle updateConfiguration(MotorConfigurationUpdate update, ConfigurationApplyPolicy policy) {
+        String error = configurationValidationError(update, policy);
+        if (error != null) {
+            return motorSupport.reject(error, ConfigurationApplyOutcome.INVALID_REQUEST);
         }
-
-        this.internalSparkMax.configure(config, ResetMode.kResetSafeParameters, PersistMode.kPersistParameters);
-    }
-
-    @Override
-    public void setOpenLoopRampRates(Time dutyCyclePeriod, Time voltagePeriod) {
-        if (voltagePeriod.gt(Seconds.zero())) {
-            log.warn("setOpenLoopRampRates: Voltage ramping is not supported by SparkMax");
+        String unsupported = SparkMaxDesiredUpdate.unsupported(update);
+        if (unsupported != null) {
+            return motorSupport.reject(unsupported, ConfigurationApplyOutcome.UNSUPPORTED);
         }
-
-        var config = new SparkMaxConfig();
-        config.openLoopRampRate(dutyCyclePeriod.in(Seconds));
-        this.internalSparkMax.configure(config, ResetMode.kNoResetSafeParameters, PersistMode.kNoPersistParameters);
-    }
-
-    @Override
-    public void setClosedLoopRampRates(Time dutyCyclePeriod, Time voltagePeriod) {
-        if (voltagePeriod.gt(Seconds.zero())) {
-            log.warn("setClosedLoopRampRates: Voltage ramping is not supported by SparkMax");
+        if (!SparkMaxDesiredUpdate.representable(update)) {
+            return motorSupport.reject("SparkMax configuration values must be representable by the SDK",
+                    ConfigurationApplyOutcome.INVALID_REQUEST);
         }
-
-        var config = new SparkMaxConfig();
-        config.closedLoopRampRate(dutyCyclePeriod.in(Seconds));
-        this.internalSparkMax.configure(config, ResetMode.kNoResetSafeParameters, PersistMode.kNoPersistParameters);
-    }
-
-    @Override
-    public void setTrapezoidalProfileAcceleration(AngularAcceleration acceleration) {
-        var config = new SparkMaxConfig();
-        config.closedLoop.maxMotion.maxAcceleration(acceleration.in(RPM.per(Second)));
-        this.internalSparkMax.configure(config, ResetMode.kNoResetSafeParameters, PersistMode.kNoPersistParameters);
-    }
-
-    @Override
-    public void setTrapezoidalProfileJerk(Velocity<AngularAccelerationUnit> jerk) {
-        if (jerk.magnitude() > 0) {
-            log.warn("setTrapezoidalProfileJerk: Jerk configuration is not supported by SparkMax");
+        synchronized (commandLock) {
+            ConfigurationApplyPolicy effectivePolicy = motorSupport.effectivePolicy(policy);
+            return motorSupport.observe(configurationCache.update(update, effectivePolicy),
+                    effectivePolicy == ConfigurationApplyPolicy.DISABLE_UNTIL_CONFIRMED);
         }
     }
 
-    @Override
-    public void setTrapezoidalProfileMaxVelocity(AngularVelocity velocity) {
-        var config = new SparkMaxConfig();
-        config.closedLoop.maxMotion.cruiseVelocity(velocity.in(RPM));
-        this.internalSparkMax.configure(config, ResetMode.kNoResetSafeParameters, PersistMode.kNoPersistParameters);
+    private void send(SparkBase.ControlType type, double value, int slot, double feedForward) {
+        boolean ready = isReadyForControl();
+        motorSupport.recordCommandStatus(replay ? ready : configurationCache.control(type, value, slot, feedForward, ready));
     }
 
-    @Override
-    public void setPidDirectly(XCANMotorControllerPIDProperties pidProperties, int slot) {
-        var config = new SparkMaxConfig();
-        config.closedLoop.p(pidProperties.p(), getClosedLoopSlot(slot)).i(pidProperties.i(), getClosedLoopSlot(slot)).d(pidProperties.d(),
-                getClosedLoopSlot(slot));
-        config.closedLoop.feedForward.kS(pidProperties.staticFeedForward(), getClosedLoopSlot(slot))
-                .kV(pidProperties.velocityFeedForward(), getClosedLoopSlot(slot)).kG(pidProperties.gravityFeedForward(), getClosedLoopSlot(slot));
-        this.internalSparkMax.configure(config, ResetMode.kNoResetSafeParameters, PersistMode.kNoPersistParameters);
-    }
-
-    @Override
-    public DeviceHealth getHealth() {
-        var faultSignal = this.internalSparkMax.getFaults();
-        if (!faultSignal.isValid()) {
-            return DeviceHealth.Unhealthy;
-        }
-
-        var faults = faultSignal.get();
-        return (faults.can || faults.firmware) ? DeviceHealth.Unhealthy : DeviceHealth.Healthy;
+    private void stop() {
+        motorSupport.recordCommandStatus(replay || configurationCache.stop());
     }
 
     @Override
     public void setPower(double power) {
-        if (!isValidPowerRequest(power)) {
-            return;
+        if (isValidPowerRequest(power)) {
+            if (power == 0) {
+                stop();
+            } else {
+                send(SparkBase.ControlType.kDutyCycle, configurationCache.clampPower(power), 0, 0);
+            }
         }
-        this.internalSparkMax.setThrottle(Math.clamp(power, minPower, maxPower));
     }
 
     @Override
     public double getPower() {
-        return this.internalSparkMax.getAppliedOutput().get();
-    }
-
-    @Override
-    public void setPowerRange(double minPower, double maxPower) {
-        this.minPower = minPower;
-        this.maxPower = maxPower;
-        var config = new SparkMaxConfig();
-        config.closedLoop.minOutput(minPower).maxOutput(maxPower);
-        this.internalSparkMax.configure(config, ResetMode.kNoResetSafeParameters, PersistMode.kNoPersistParameters);
+        return replay ? inputs.dutyCycle : internalSparkMax.getAppliedOutput().get();
     }
 
     public Angle getRawPosition_internal() {
-        return Rotations.of(this.internalSparkMax.getEncoder().getPosition().get());
+        return Rotations.of(internalSparkMax.getEncoder().getPosition().get());
     }
 
     @Override
     public void setRawPosition(Angle position) {
-        this.internalSparkMax.getEncoder().setPosition(position.in(Rotations));
+        motorSupport.recordCommandStatus(isReadyForControl() && (replay || configurationCache.position(position.in(Rotations))));
     }
 
     @Override
     public void setRawPositionTarget(Angle rawPosition, MotorPidMode mode, int slot) {
-        SparkBase.ControlType controlType;
-        switch (mode) {
-            case DutyCycle, Voltage -> controlType = SparkBase.ControlType.kPosition;
-            case TrapezoidalVoltage -> controlType = SparkBase.ControlType.kMAXMotionPositionControl;
-            default -> {
-                RobotAssertionManager.fail("Unsupported mode: " + mode);
-                controlType = SparkBase.ControlType.kPosition;
-            }
+        if (!isValidTarget(rawPosition, mode, slot, 0)) {
+            return;
         }
-        this.internalSparkMax.getClosedLoopController().setSetpoint(rawPosition.in(Rotations), controlType, getClosedLoopSlot(slot));
+        sendTarget(rawPosition.in(Rotations), mode, slot, 0, true);
     }
 
     public AngularVelocity getRawVelocity_internal() {
-        return RPM.of(this.internalSparkMax.getEncoder().getVelocity().get());
+        return RPM.of(internalSparkMax.getEncoder().getVelocity().get());
     }
 
     @Override
     public void setRawVelocityTarget(AngularVelocity rawVelocity, MotorPidMode mode, int slot) {
-        SparkBase.ControlType controlType;
-        switch (mode) {
-            case DutyCycle, Voltage -> controlType = SparkBase.ControlType.kVelocity;
-            case TrapezoidalVoltage -> controlType = SparkBase.ControlType.kMAXMotionVelocityControl;
-            default -> {
-                RobotAssertionManager.fail("Unsupported mode: " + mode);
-                controlType = SparkBase.ControlType.kVelocity;
-            }
+        if (!isValidTarget(rawVelocity, mode, slot, 0)) {
+            return;
         }
-        this.internalSparkMax.getClosedLoopController().setSetpoint(rawVelocity.in(RPM), controlType, getClosedLoopSlot(slot));
+        sendTarget(rawVelocity.in(RPM), mode, slot, 0, false);
     }
 
     @Override
     public void setRawVelocityTargetWithFeedForward(AngularVelocity rawVelocity, MotorPidMode mode, double feedForward, int slot) {
-        SparkBase.ControlType controlType;
-        switch (mode) {
-            case DutyCycle, Voltage -> controlType = SparkBase.ControlType.kVelocity;
-            case TrapezoidalVoltage -> controlType = SparkBase.ControlType.kMAXMotionVelocityControl;
-            default -> {
-                RobotAssertionManager.fail("Unsupported mode: " + mode);
-                controlType = SparkBase.ControlType.kVelocity;
-            }
+        if (!isValidTarget(rawVelocity, mode, slot, feedForward)) {
+            return;
         }
-        this.internalSparkMax.getClosedLoopController().setSetpoint(rawVelocity.in(RPM), controlType, getClosedLoopSlot(slot), feedForward);
+        sendTarget(rawVelocity.in(RPM), mode, slot, feedForward, false);
+    }
+
+    private void sendTarget(double value, MotorPidMode mode, int slot, double feedForward, boolean position) {
+        if (!isValidTarget(value, mode, slot, feedForward)) {
+            return;
+        }
+        SparkBase.ControlType type = switch (mode) {
+            case DutyCycle, Voltage -> position ? SparkBase.ControlType.kPosition : SparkBase.ControlType.kVelocity;
+            case TrapezoidalVoltage -> position ? SparkBase.ControlType.kMAXMotionPositionControl : SparkBase.ControlType.kMAXMotionVelocityControl;
+        };
+        send(type, value, slot, feedForward);
     }
 
     @Override
     public void setVoltage(Voltage voltage) {
-        if (!isValidVoltageRequest(voltage)) {
-            return;
-        }
-        this.internalSparkMax.setVoltage(voltage);
-    }
-
-    private ClosedLoopSlot getClosedLoopSlot(int slot) {
-        return switch (slot) {
-            case 0 -> ClosedLoopSlot.kSlot0;
-            case 1 -> ClosedLoopSlot.kSlot1;
-            case 2 -> ClosedLoopSlot.kSlot2;
-            case 3 -> ClosedLoopSlot.kSlot3;
-            default -> {
-                RobotAssertionManager.fail("Invalid PID slot number: " + slot);
-                yield ClosedLoopSlot.kSlot0;
+        if (isValidVoltageRequest(voltage)) {
+            if (voltage.in(Volts) == 0) {
+                stop();
+            } else {
+                send(SparkBase.ControlType.kVoltage, voltage.in(Volts), 0, 0);
             }
-        };
+        }
     }
 
     public Voltage getVoltage_internal() {
-        return Volts.of(this.internalSparkMax.getAppliedOutput().get() * internalSparkMax.getBusVoltage().get());
-    }
-
-    @Override
-    public void setVoltageRange(Voltage minVoltage, Voltage maxVoltage) {
-        log.warn("setVoltageRange: Voltage range is not supported by SparkMax");
+        return Volts.of(internalSparkMax.getAppliedOutput().get() * internalSparkMax.getBusVoltage().get());
     }
 
     private Current getCurrent_internal() {
-        return Amps.of(this.internalSparkMax.getOutputCurrent().get());
+        return Amps.of(internalSparkMax.getOutputCurrent().get());
     }
 
     @Override
     public boolean isInverted() {
-        return this.internalSparkMax.configAccessor.getInverted();
-    }
-
-    protected void updateInputs(XCANMotorControllerInputs inputs) {
-        inputs.angle = getRawPosition_internal();
-        inputs.angularVelocity = getRawVelocity_internal();
-        inputs.voltage = getVoltage_internal();
-        inputs.current = getCurrent_internal();
+        return configurationCache.inverted();
     }
 
     @Override
-    public void setPositionAndVelocityUpdateFrequency(Frequency frequency) {
-        // Don't know how to do this yet in CANSparkMax
+    protected void updateInputs(XCANMotorControllerInputs inputs) {
+        motorSupport.updateConfigurationAlert();
+        if (!replay) {
+            inputs.angle = getRawPosition_internal();
+            inputs.angularVelocity = getRawVelocity_internal();
+            inputs.voltage = getVoltage_internal();
+            inputs.current = getCurrent_internal();
+            inputs.dutyCycle = internalSparkMax.getAppliedOutput().get();
+        }
     }
+
+    /** Available during desktop replay; unsupported CAN buses silently fall back to CAN_S0. */
+    public SparkMax getInternalSparkMax() {
+        return internalSparkMax;
+    }
+
+    @Override
+    public void close() {
+        motorSupport.close();
+    }
+
 }
