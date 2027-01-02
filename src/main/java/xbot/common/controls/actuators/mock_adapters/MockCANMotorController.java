@@ -443,5 +443,6 @@ public class MockCANMotorController extends ManagedCANMotorController {
         inputs.angularVelocity = getRawVelocity_internal();
         inputs.voltage = voltage;
         inputs.current = current;
+        inputs.dutyCycle = power;
     }
 }

@@ -225,3 +225,9 @@ recorded only on the robot thread and are not emitted during replay.
 Motor desired-state policies and permission to send motion commands belong to
 motor adapters, not this service. See [managed motors](managed-motors.md) for the
 shared API and test mock. Vendor-specific reconciliation remains a separate layer.
+
+## Motor configuration guides
+
+See [the CAN configuration guide](can-configuration.md) for device-specific usage
+and [the design explanation](can-configuration-design.md) for confirmation and
+recovery behavior.
