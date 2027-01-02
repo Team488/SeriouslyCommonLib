@@ -57,7 +57,8 @@ only when values change. Managed motors retain those changes even while offline;
 unmigrated adapters still update tunables only when healthy.
 
 `CONTINUE_CONTROL` permits ordinary live changes on an already-ready motor.
-`DISABLE_UNTIL_CONFIRMED` closes its control gate. Before the first ready input
+`DISABLE_UNTIL_CONFIRMED` closes its control gate and requests neutral output from
+the managed backend immediately. Before the first ready input
 frame, every loop-managed update is disabling. Initial gains for every supported
 slot and the output range are captured after adapter initialization; absent
 values default to zero gains and a power range of -1 to 1.
@@ -111,9 +112,13 @@ the gate. CAN workers cannot wait for configuration handles.
 | `INVALID_REQUEST`, `REJECTED`, `UNSUPPORTED`, `FAILED` | Non-success; inspect the diagnostic and do not assume confirmation. |
 | `CANCELLED` | The tracked device/service closed; use a new instance rather than retrying this one. |
 
-Blocked commands are discarded, not queued. Confirmation does not resend an old
-target: code must make a fresh command call. A command that calls the motor every
-loop can resume on its next call unless the mechanism has its own rearming rule.
+Blocked motion is not queued. The mock keeps its output neutral while gated,
+and explicit zero power or zero voltage stops also clear an active closed-loop
+mock command. Neutral does not confirm configuration or reopen the gate.
+Confirmation does not resend an old target: code must make a fresh command call.
+A command that calls the motor every loop can resume on its next call unless the
+mechanism has its own rearming rule. Native vendor command handling remains in the
+dependent migration layer.
 
 ## Test with the mock
 
@@ -136,13 +141,15 @@ Initialize the backend first, capture initial settings, then register maintenanc
 a running service can begin maintenance before registration returns.
 
 `ManagedMotorConfiguration` is the backend contract: retain desired state,
-capture a quick input snapshot, perform one maintenance step, and close logically
-without waiting. Native I/O belongs outside short state locks. Implementations
-must explicitly avoid native construction and calls in replay; inheriting the
-base class alone does not enforce that.
+capture a quick input snapshot, perform one maintenance step, replace active
+output through `stop()` even while gated, and close logically without waiting.
+Native I/O belongs outside short state locks, and admitted stop calls must finish
+before native disposal. Replay uses recorded frames and must skip native control,
+configuration, and worker activity; SDK construction policy belongs to the adapter.
 
 `ManagedMotorSupport` handles startup policy, accepted/rejected observations,
-input-frame readiness, and maintenance ownership. Rejection must not replace the
+input-frame readiness, immediate neutral requests when the gate closes or a ready
+input frame becomes unready, and maintenance ownership. Rejection must not replace the
 accepted revision protecting control. AdvantageKit publication stays on the
 robot thread, not the worker.
 

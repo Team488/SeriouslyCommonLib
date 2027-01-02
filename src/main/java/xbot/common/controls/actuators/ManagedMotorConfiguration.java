@@ -9,6 +9,14 @@ import xbot.common.controls.configuration.ConfigurationApplyPolicy;
  * state lock. Closing rejects new callers without waiting; native disposal additionally requires worker termination.
  */
 public interface ManagedMotorConfiguration extends AutoCloseable {
+    /**
+     * Replaces active output with neutral, regardless of readiness, without confirming settings. The caller operation must
+     * be tracked through completion, and native I/O must remain outside the short state lock.
+     *
+     * @return whether the SDK acknowledged neutral; false after closure or a failed acknowledgment
+     */
+    boolean stop();
+
     ConfigurationApplyHandle request(ConfigurationApplyPolicy policy);
 
     void invalidate();
